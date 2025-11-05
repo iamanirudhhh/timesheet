@@ -201,7 +201,17 @@ export default function TimesheetPage() {
     },
   });
 
-  const onSaveDraft = () => {
+  const onSaveDraft = async () => {
+    // Trigger validation first
+    const isValid = await form.trigger();
+    if (!isValid) {
+      toast({
+        title: "Validation Error",
+        description: "Please fill in all required fields before saving.",
+        variant: "destructive",
+      });
+      return;
+    }
     saveDraftMutation.mutate(form.getValues());
   };
 
