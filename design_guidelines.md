@@ -1,4 +1,4 @@
-# Design Guidelines: Empire Plumbing & Drains Timesheet Application
+# Design Guidelines: Prestige Plumbing & Drains Timesheet Application
 
 ## Design Approach: Design System (Material Design + Tailwind)
 

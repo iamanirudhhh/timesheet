@@ -1,8 +1,8 @@
-# Empire Plumbing & Drains Timesheet Application
+# Prestige Plumbing & Drains Timesheet Application
 
 ## Overview
 
-This is a mobile-first timesheet management system for Empire Plumbing & Drains employees. The application allows workers to track daily hours, leave, travel, and job details through a weekly timesheet interface. The system is designed for utility and efficiency, prioritizing mobile usability for field workers while maintaining a clean, professional design.
+This is a mobile-first timesheet management system for Prestige Plumbing & Drains employees. The application allows workers to track daily hours, leave, travel, and job details through a weekly timesheet interface. The system is designed for utility and efficiency, prioritizing mobile usability for field workers while maintaining a clean, professional design.
 
 ## User Preferences
 

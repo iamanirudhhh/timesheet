@@ -325,7 +325,7 @@ export default function TimesheetPage() {
             <Calendar className="w-6 h-6 text-primary" />
             <div>
               <h1 className="text-lg font-semibold" data-testid="text-header-title">Weekly Timesheet</h1>
-              <p className="text-xs text-muted-foreground">Empire Plumbing & Drains</p>
+              <p className="text-xs text-muted-foreground">Prestige Plumbing & Drains</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
