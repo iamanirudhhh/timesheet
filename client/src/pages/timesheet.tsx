@@ -15,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import { Settings, LogOut, Save, Send, Calendar } from "lucide-react";
+import { SignaturePad } from "@/components/signature-pad";
 import type { DailyEntry } from "@shared/schema";
 
 // Helper to safely convert to number or undefined
@@ -617,15 +618,20 @@ export default function TimesheetPage() {
                   )}
                 />
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <FormField
                     control={form.control}
                     name="employeeSignature"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Employee Signature</FormLabel>
                         <FormControl>
-                          <Input {...field} placeholder="Type your name" data-testid="input-employee-signature" />
+                          <SignaturePad
+                            value={field.value}
+                            onChange={field.onChange}
+                            label="Employee Signature"
+                            placeholder="Sign here..."
+                            data-testid="input-employee-signature"
+                          />
                         </FormControl>
                       </FormItem>
                     )}
@@ -635,9 +641,14 @@ export default function TimesheetPage() {
                     name="foremanSignature"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Foreman Signature</FormLabel>
                         <FormControl>
-                          <Input {...field} placeholder="Type foreman name" data-testid="input-foreman-signature" />
+                          <SignaturePad
+                            value={field.value}
+                            onChange={field.onChange}
+                            label="Foreman Signature"
+                            placeholder="Sign here..."
+                            data-testid="input-foreman-signature"
+                          />
                         </FormControl>
                       </FormItem>
                     )}
