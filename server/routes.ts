@@ -3,8 +3,31 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import { z } from "zod";
-import type { DailyEntry } from "@shared/schema";
+import { dailyEntrySchema, jobEntrySchema } from "@shared/schema";
 import { registerObjectStorageRoutes } from "./replit_integrations/object_storage";
+
+// Helper function to normalize daily entries and recalculate totals
+const normalizeDailyEntry = (entry: any): any => {
+  if (!entry) return entry;
+  
+  // Ensure jobs array exists and normalize it
+  const jobs = Array.isArray(entry.jobs) ? entry.jobs.map((job: any) => ({
+    jobNo: job?.jobNo || '',
+    location: job?.location || '',
+    kilometers: typeof job?.kilometers === 'number' ? job.kilometers : undefined,
+  })) : [];
+  
+  // Recalculate totalKilometers from jobs
+  const totalKilometers = jobs.reduce((sum: number, job: any) => sum + (job.kilometers || 0), 0);
+  
+  return {
+    ...entry,
+    jobs,
+    totalKilometers: totalKilometers > 0 ? totalKilometers : undefined,
+  };
+};
+
+const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // Auth middleware
@@ -37,9 +60,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const userId = req.user.claims.sub;
       
+      // Normalize daily entries and recalculate totals
+      const normalizedDays: Record<string, any> = {};
+      let totalKilometersFromDays = 0;
+      
+      for (const day of DAYS) {
+        const normalized = normalizeDailyEntry(req.body[day]);
+        normalizedDays[day] = normalized;
+        if (normalized?.totalKilometers) {
+          totalKilometersFromDays += normalized.totalKilometers;
+        }
+      }
+      
       // Clean and prepare data - properly coerce numbers
       const cleanedData = {
         ...req.body,
+        ...normalizedDays,
         userId,
         status: 'draft',
         totalHours: toNumberOrNull(req.body.totalHours),
@@ -48,7 +84,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         sickLeave: toNumberOrNull(req.body.sickLeave),
         rdo: toNumberOrNull(req.body.rdo),
         annualLeave: toNumberOrNull(req.body.annualLeave),
-        totalKilometers: toNumberOrNull(req.body.totalKilometers),
+        totalKilometers: totalKilometersFromDays > 0 ? totalKilometersFromDays : toNumberOrNull(req.body.totalKilometers),
       };
 
       const timesheet = await storage.createTimesheet(cleanedData);
@@ -63,9 +99,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const userId = req.user.claims.sub;
       
+      // Normalize daily entries and recalculate totals
+      const normalizedDays: Record<string, any> = {};
+      let totalKilometersFromDays = 0;
+      
+      for (const day of DAYS) {
+        const normalized = normalizeDailyEntry(req.body[day]);
+        normalizedDays[day] = normalized;
+        if (normalized?.totalKilometers) {
+          totalKilometersFromDays += normalized.totalKilometers;
+        }
+      }
+      
       // Clean and prepare data - properly coerce numbers
       const cleanedData = {
         ...req.body,
+        ...normalizedDays,
         userId,
         status: 'submitted',
         totalHours: toNumberOrNull(req.body.totalHours),
@@ -74,7 +123,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         sickLeave: toNumberOrNull(req.body.sickLeave),
         rdo: toNumberOrNull(req.body.rdo),
         annualLeave: toNumberOrNull(req.body.annualLeave),
-        totalKilometers: toNumberOrNull(req.body.totalKilometers),
+        totalKilometers: totalKilometersFromDays > 0 ? totalKilometersFromDays : toNumberOrNull(req.body.totalKilometers),
       };
 
       const timesheet = await storage.createTimesheet(cleanedData);
