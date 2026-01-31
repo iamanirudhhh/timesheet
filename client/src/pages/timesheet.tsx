@@ -16,6 +16,7 @@ import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import { Settings, LogOut, Save, Send, Calendar } from "lucide-react";
 import { SignaturePad } from "@/components/signature-pad";
+import { FileAttachments, type Attachment } from "@/components/file-attachments";
 import type { DailyEntry } from "@shared/schema";
 
 // Helper to safely convert to number or undefined
@@ -57,6 +58,12 @@ const timesheetFormSchema = z.object({
   foremanSignature: z.string().optional(),
   signatureDate: z.string().optional(),
   comments: z.string().optional(),
+  attachments: z.array(z.object({
+    name: z.string(),
+    path: z.string(),
+    type: z.string(),
+    uploadedAt: z.string(),
+  })).optional(),
 });
 
 type TimesheetFormValues = z.infer<typeof timesheetFormSchema>;
@@ -617,6 +624,30 @@ export default function TimesheetPage() {
                     </FormItem>
                   )}
                 />
+
+                <Separator />
+
+                {/* File Attachments */}
+                <FormField
+                  control={form.control}
+                  name="attachments"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormControl>
+                        <FileAttachments
+                          attachments={field.value || []}
+                          onChange={field.onChange}
+                          label="Receipts & Certificates"
+                          maxFiles={10}
+                          data-testid="input-attachments"
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <Separator />
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <FormField

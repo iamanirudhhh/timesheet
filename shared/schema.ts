@@ -87,6 +87,9 @@ export const timesheets = pgTable("timesheets", {
   // Comments
   comments: text("comments"),
   
+  // Attachments (receipts, doctor's certificates, etc.)
+  attachments: jsonb("attachments"), // Array of { name, path, type, uploadedAt }
+  
   // Status
   status: varchar("status").default("draft").notNull(), // draft, submitted
   
