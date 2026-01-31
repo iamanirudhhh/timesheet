@@ -77,7 +77,7 @@ export const timesheets = pgTable("timesheets", {
   
   // Bottom fields
   productivity: text("productivity"),
-  totalTravel: decimal("total_travel", { precision: 5, scale: 2 }),
+  totalKilometers: decimal("total_kilometers", { precision: 7, scale: 2 }),
   
   // Signatures
   employeeSignature: text("employee_signature"),
@@ -97,14 +97,23 @@ export const timesheets = pgTable("timesheets", {
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
+// Job entry type (for multiple jobs per day)
+export const jobEntrySchema = z.object({
+  jobNo: z.string().optional(),
+  location: z.string().optional(), // Address or location name
+  kilometers: z.number().optional(), // Distance to this job
+});
+
+export type JobEntry = z.infer<typeof jobEntrySchema>;
+
 // Daily entry type (for JSON fields)
 export const dailyEntrySchema = z.object({
   start: z.string().optional(),
   finish: z.string().optional(),
   hours: z.number().optional(),
-  jobNo: z.string().optional(),
+  jobs: z.array(jobEntrySchema).optional(), // Multiple jobs per day
   comments: z.string().optional(),
-  travel: z.number().optional(),
+  totalKilometers: z.number().optional(), // Total km for the day
   leaveType: z.enum(['none', 'sick', 'annual', 'personal', 'rdo', 'other']).optional(),
 });
 

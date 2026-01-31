@@ -48,6 +48,7 @@ Preferred communication style: Simple, everyday language.
 - `POST /api/timesheets/draft` - Save timesheet as draft
 - `POST /api/timesheets/submit` - Submit timesheet for approval
 - `GET /api/timesheets` - Retrieve user's timesheets
+- `POST /api/calculate-distance` - Calculate driving distance between two locations using Google Maps API
 
 **Authentication**: Replit Auth integration using OpenID Connect (OIDC) with Passport.js strategy. Session management includes:
 - PostgreSQL-backed session storage using `connect-pg-simple`

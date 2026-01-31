@@ -14,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
-import { Settings, LogOut, Save, Send, Calendar } from "lucide-react";
+import { Settings, LogOut, Save, Send, Calendar, Plus, Trash2, MapPin } from "lucide-react";
 import { SignaturePad } from "@/components/signature-pad";
 import { FileAttachments, type Attachment } from "@/components/file-attachments";
 import type { DailyEntry } from "@shared/schema";
@@ -26,13 +26,19 @@ const toNumberOrUndefined = (val: any): number | undefined => {
   return isNaN(num) ? undefined : num;
 };
 
+const jobEntrySchema = z.object({
+  jobNo: z.string().optional(),
+  location: z.string().optional(),
+  kilometers: z.preprocess(toNumberOrUndefined, z.number().optional()),
+});
+
 const dailyEntrySchema = z.object({
   start: z.string().optional(),
   finish: z.string().optional(),
   hours: z.preprocess(toNumberOrUndefined, z.number().optional()),
-  jobNo: z.string().optional(),
+  jobs: z.array(jobEntrySchema).optional(),
   comments: z.string().optional(),
-  travel: z.preprocess(toNumberOrUndefined, z.number().optional()),
+  totalKilometers: z.preprocess(toNumberOrUndefined, z.number().optional()),
   leaveType: z.enum(['none', 'sick', 'annual', 'personal', 'rdo', 'other']).optional(),
 });
 
@@ -53,7 +59,7 @@ const timesheetFormSchema = z.object({
   rdo: z.preprocess(toNumberOrUndefined, z.number().optional()),
   annualLeave: z.preprocess(toNumberOrUndefined, z.number().optional()),
   productivity: z.string().optional(),
-  totalTravel: z.preprocess(toNumberOrUndefined, z.number().optional()),
+  totalKilometers: z.preprocess(toNumberOrUndefined, z.number().optional()),
   employeeSignature: z.string().optional(),
   foremanSignature: z.string().optional(),
   signatureDate: z.string().optional(),
@@ -84,7 +90,7 @@ const LEAVE_TYPES = [
   { value: 'sick', label: 'Sick Leave' },
   { value: 'annual', label: 'Annual Leave' },
   { value: 'personal', label: 'Personal Leave' },
-  { value: 'rdo', label: 'RDO' },
+  { value: 'rdo', label: 'RDO/TOIL' },
   { value: 'other', label: 'Other' },
 ];
 
@@ -111,13 +117,13 @@ export default function TimesheetPage() {
     defaultValues: {
       employeeName: user ? `${user.firstName || ''} ${user.lastName || ''}`.trim() : '',
       weekEnding: '',
-      monday: { leaveType: 'none', travel: undefined },
-      tuesday: { leaveType: 'none', travel: undefined },
-      wednesday: { leaveType: 'none', travel: undefined },
-      thursday: { leaveType: 'none', travel: undefined },
-      friday: { leaveType: 'none', travel: undefined },
-      saturday: { leaveType: 'none', travel: undefined },
-      sunday: { leaveType: 'none', travel: undefined },
+      monday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined },
+      tuesday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined },
+      wednesday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined },
+      thursday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined },
+      friday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined },
+      saturday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined },
+      sunday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined },
       totalHours: undefined,
       overtimeR1: undefined,
       overtimeR2: undefined,
@@ -125,7 +131,7 @@ export default function TimesheetPage() {
       rdo: undefined,
       annualLeave: undefined,
       productivity: '',
-      totalTravel: undefined,
+      totalKilometers: undefined,
       comments: '',
     },
   });
@@ -145,28 +151,28 @@ export default function TimesheetPage() {
     });
   }, [watchedValues, form]);
 
-  // Auto-calculate total travel
+  // Auto-calculate total kilometers from all daily entries
   useEffect(() => {
-    // Check if any travel data has been entered
-    const travelEntries = DAYS.map(day => {
+    // Check if any kilometers data has been entered
+    const kmEntries = DAYS.map(day => {
       const entry = watchedValues[day];
-      return toNumberOrUndefined(entry?.travel);
+      return toNumberOrUndefined(entry?.totalKilometers);
     }).filter(val => val !== undefined);
     
-    // Only calculate if at least one day has travel data
-    if (travelEntries.length === 0) {
-      if (watchedValues.totalTravel !== undefined) {
-        form.setValue('totalTravel', undefined);
+    // Only calculate if at least one day has kilometers data
+    if (kmEntries.length === 0) {
+      if (watchedValues.totalKilometers !== undefined) {
+        form.setValue('totalKilometers', undefined);
       }
       return;
     }
     
     // Calculate total from defined values
-    const total = travelEntries.reduce((sum, val) => sum + (val || 0), 0);
+    const total = kmEntries.reduce((sum, val) => sum + (val || 0), 0);
     const roundedTotal = Math.round(total * 100) / 100;
     
-    if (roundedTotal !== watchedValues.totalTravel) {
-      form.setValue('totalTravel', roundedTotal);
+    if (roundedTotal !== watchedValues.totalKilometers) {
+      form.setValue('totalKilometers', roundedTotal);
     }
   }, [watchedValues, form]);
 
@@ -188,6 +194,86 @@ export default function TimesheetPage() {
       });
     },
   });
+
+  // Function to calculate distance between two locations using the API
+  const calculateDistance = async (origin: string, destination: string): Promise<number | null> => {
+    try {
+      const response = await apiRequest('POST', '/api/calculate-distance', { origin, destination });
+      const data = await response.json();
+      if (data.kilometers) {
+        return data.kilometers;
+      }
+      if (data.message) {
+        toast({
+          title: "Distance Calculation",
+          description: data.message,
+          variant: "destructive",
+        });
+      }
+      return null;
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: "Failed to calculate distance",
+        variant: "destructive",
+      });
+      return null;
+    }
+  };
+
+  // Calculate distance for a specific job
+  const handleCalculateDistance = async (day: typeof DAYS[number], jobIndex: number) => {
+    const jobs = form.getValues(`${day}.jobs`) || [];
+    const currentJob = jobs[jobIndex];
+    
+    if (!currentJob?.location) {
+      toast({
+        title: "Location Required",
+        description: "Please enter a location for this job first.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    // Get the previous job's location (or a base location for the first job)
+    let origin: string;
+    if (jobIndex === 0) {
+      // For the first job, we could use a base/depot location or ask user
+      // For now, we'll skip calculation for the first job
+      toast({
+        title: "First Job",
+        description: "Enter kilometers manually for the first job (from your starting point).",
+      });
+      return;
+    } else {
+      const prevJob = jobs[jobIndex - 1];
+      if (!prevJob?.location) {
+        toast({
+          title: "Previous Location Required",
+          description: "Please enter a location for the previous job first.",
+          variant: "destructive",
+        });
+        return;
+      }
+      origin = prevJob.location;
+    }
+
+    const kilometers = await calculateDistance(origin, currentJob.location);
+    if (kilometers !== null) {
+      const updatedJobs = [...jobs];
+      updatedJobs[jobIndex] = { ...updatedJobs[jobIndex], kilometers };
+      form.setValue(`${day}.jobs`, updatedJobs);
+      
+      // Recalculate daily total
+      const totalKm = updatedJobs.reduce((sum, j) => sum + (j.kilometers || 0), 0);
+      form.setValue(`${day}.totalKilometers`, totalKm > 0 ? totalKm : undefined);
+      
+      toast({
+        title: "Distance Calculated",
+        description: `Distance: ${kilometers} km`,
+      });
+    }
+  };
 
   const submitMutation = useMutation({
     mutationFn: async (data: TimesheetFormValues) => {
@@ -390,38 +476,112 @@ export default function TimesheetPage() {
                         )}
                       />
                       
-                      <FormField
-                        control={form.control}
-                        name={`${day}.jobNo`}
-                        render={({ field }) => (
-                          <FormItem className="md:col-span-2">
-                            <FormLabel className="text-xs">Job No</FormLabel>
-                            <FormControl>
-                              <Input {...field} data-testid={`input-job-${day}`} />
-                            </FormControl>
-                          </FormItem>
-                        )}
-                      />
-                      
-                      <FormField
-                        control={form.control}
-                        name={`${day}.travel`}
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel className="text-xs">Travel (hrs)</FormLabel>
-                            <FormControl>
-                              <Input 
-                                type="number" 
-                                step="0.01"
-                                {...field}
-                                value={field.value ?? ''}
-                                onChange={(e) => field.onChange(e.target.value)}
-                                data-testid={`input-travel-${day}`}
+                      {/* Multiple Jobs Section */}
+                      <div className="md:col-span-3 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <label className="text-xs font-medium">Jobs & Kilometers</label>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              const currentJobs = form.getValues(`${day}.jobs`) || [];
+                              form.setValue(`${day}.jobs`, [...currentJobs, { jobNo: '', location: '', kilometers: undefined }]);
+                            }}
+                            data-testid={`button-add-job-${day}`}
+                          >
+                            <Plus className="h-3 w-3 mr-1" /> Add Job
+                          </Button>
+                        </div>
+                        {(watchedValues[day]?.jobs || []).map((job, jobIndex) => (
+                          <div key={jobIndex} className="grid grid-cols-12 gap-2 items-end p-2 bg-muted/50 rounded">
+                            <div className="col-span-3">
+                              <label className="text-xs font-medium">Job No</label>
+                              <Input
+                                value={job?.jobNo || ''}
+                                onChange={(e) => {
+                                  const jobs = [...(form.getValues(`${day}.jobs`) || [])];
+                                  jobs[jobIndex] = { ...jobs[jobIndex], jobNo: e.target.value };
+                                  form.setValue(`${day}.jobs`, jobs);
+                                }}
+                                placeholder="Job #"
+                                data-testid={`input-job-${day}-${jobIndex}`}
                               />
-                            </FormControl>
-                          </FormItem>
+                            </div>
+                            <div className="col-span-5">
+                              <label className="text-xs font-medium">Location</label>
+                              <Input
+                                value={job?.location || ''}
+                                onChange={(e) => {
+                                  const jobs = [...(form.getValues(`${day}.jobs`) || [])];
+                                  jobs[jobIndex] = { ...jobs[jobIndex], location: e.target.value };
+                                  form.setValue(`${day}.jobs`, jobs);
+                                }}
+                                placeholder="Address or location"
+                                data-testid={`input-location-${day}-${jobIndex}`}
+                              />
+                            </div>
+                            <div className="col-span-2">
+                              <label className="text-xs font-medium">Km</label>
+                              <div className="flex gap-1">
+                                <Input
+                                  type="number"
+                                  step="0.1"
+                                  value={job?.kilometers ?? ''}
+                                  onChange={(e) => {
+                                    const jobs = [...(form.getValues(`${day}.jobs`) || [])];
+                                    jobs[jobIndex] = { ...jobs[jobIndex], kilometers: e.target.value ? parseFloat(e.target.value) : undefined };
+                                    form.setValue(`${day}.jobs`, jobs);
+                                    // Recalculate daily total
+                                    const totalKm = jobs.reduce((sum, j) => sum + (j.kilometers || 0), 0);
+                                    form.setValue(`${day}.totalKilometers`, totalKm > 0 ? totalKm : undefined);
+                                  }}
+                                  placeholder="0"
+                                  className="w-16"
+                                  data-testid={`input-km-${day}-${jobIndex}`}
+                                />
+                                {jobIndex > 0 && (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="icon"
+                                    onClick={() => handleCalculateDistance(day, jobIndex)}
+                                    title="Calculate distance from previous job"
+                                    data-testid={`button-calc-km-${day}-${jobIndex}`}
+                                  >
+                                    <MapPin className="h-4 w-4" />
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                            <div className="col-span-1">
+                              {(watchedValues[day]?.jobs?.length || 0) > 1 && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => {
+                                    const jobs = [...(form.getValues(`${day}.jobs`) || [])];
+                                    jobs.splice(jobIndex, 1);
+                                    form.setValue(`${day}.jobs`, jobs);
+                                    // Recalculate daily total
+                                    const totalKm = jobs.reduce((sum, j) => sum + (j.kilometers || 0), 0);
+                                    form.setValue(`${day}.totalKilometers`, totalKm > 0 ? totalKm : undefined);
+                                  }}
+                                  data-testid={`button-remove-job-${day}-${jobIndex}`}
+                                >
+                                  <Trash2 className="h-4 w-4 text-destructive" />
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                        {(watchedValues[day]?.totalKilometers ?? 0) > 0 && (
+                          <div className="text-xs text-muted-foreground text-right">
+                            Day Total: {watchedValues[day]?.totalKilometers?.toFixed(1)} km
+                          </div>
                         )}
-                      />
+                      </div>
                       
                       <FormField
                         control={form.control}
@@ -442,11 +602,12 @@ export default function TimesheetPage() {
               </CardContent>
             </Card>
 
-            {/* Office Use Section */}
+            {/* Office Use Section - Admin Only */}
+            {user?.isAdmin === 1 && (
             <Card>
               <CardHeader>
                 <CardTitle>Office Use</CardTitle>
-                <CardDescription>Administrative tracking (optional)</CardDescription>
+                <CardDescription>Administrative tracking (admin only)</CardDescription>
               </CardHeader>
               <CardContent className="grid grid-cols-2 md:grid-cols-3 gap-4">
                 <FormField
@@ -530,7 +691,7 @@ export default function TimesheetPage() {
                   name="rdo"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="text-xs">RDO</FormLabel>
+                      <FormLabel className="text-xs">RDO/TOIL</FormLabel>
                       <FormControl>
                         <Input 
                           type="number" 
@@ -565,6 +726,7 @@ export default function TimesheetPage() {
                 />
               </CardContent>
             </Card>
+            )}
 
             {/* Bottom Section */}
             <Card>
@@ -587,10 +749,10 @@ export default function TimesheetPage() {
                   />
                   <FormField
                     control={form.control}
-                    name="totalTravel"
+                    name="totalKilometers"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Total Travel (hrs)</FormLabel>
+                        <FormLabel>Total Kilometers</FormLabel>
                         <FormControl>
                           <Input 
                             type="number" 

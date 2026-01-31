@@ -48,7 +48,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         sickLeave: toNumberOrNull(req.body.sickLeave),
         rdo: toNumberOrNull(req.body.rdo),
         annualLeave: toNumberOrNull(req.body.annualLeave),
-        totalTravel: toNumberOrNull(req.body.totalTravel),
+        totalKilometers: toNumberOrNull(req.body.totalKilometers),
       };
 
       const timesheet = await storage.createTimesheet(cleanedData);
@@ -74,7 +74,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         sickLeave: toNumberOrNull(req.body.sickLeave),
         rdo: toNumberOrNull(req.body.rdo),
         annualLeave: toNumberOrNull(req.body.annualLeave),
-        totalTravel: toNumberOrNull(req.body.totalTravel),
+        totalKilometers: toNumberOrNull(req.body.totalKilometers),
       };
 
       const timesheet = await storage.createTimesheet(cleanedData);
@@ -141,6 +141,64 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error saving settings:", error);
       res.status(500).json({ message: "Failed to save settings" });
+    }
+  });
+
+  // Distance calculation endpoint using Google Maps Distance Matrix API
+  app.post('/api/calculate-distance', isAuthenticated, async (req: any, res) => {
+    try {
+      const { origin, destination } = req.body;
+      
+      if (!origin || !destination) {
+        return res.status(400).json({ message: "Origin and destination are required" });
+      }
+
+      const apiKey = process.env.GOOGLE_MAPS_API_KEY;
+      if (!apiKey) {
+        return res.status(503).json({ 
+          message: "Distance calculation is not configured. Please add a Google Maps API key.",
+          kilometers: null
+        });
+      }
+
+      // Call Google Maps Distance Matrix API
+      const url = new URL('https://maps.googleapis.com/maps/api/distancematrix/json');
+      url.searchParams.append('origins', origin);
+      url.searchParams.append('destinations', destination);
+      url.searchParams.append('mode', 'driving');
+      url.searchParams.append('units', 'metric');
+      url.searchParams.append('key', apiKey);
+
+      const response = await fetch(url.toString());
+      const data = await response.json();
+
+      if (data.status !== 'OK') {
+        return res.status(400).json({ 
+          message: `API Error: ${data.error_message || data.status}`,
+          kilometers: null
+        });
+      }
+
+      const element = data.rows?.[0]?.elements?.[0];
+      if (!element || element.status !== 'OK') {
+        return res.status(400).json({ 
+          message: "Could not calculate distance between these locations",
+          kilometers: null
+        });
+      }
+
+      // Distance is returned in meters, convert to kilometers
+      const distanceInMeters = element.distance.value;
+      const kilometers = Math.round((distanceInMeters / 1000) * 10) / 10; // Round to 1 decimal
+
+      res.json({ 
+        kilometers,
+        distance: element.distance.text,
+        duration: element.duration.text
+      });
+    } catch (error) {
+      console.error("Error calculating distance:", error);
+      res.status(500).json({ message: "Failed to calculate distance" });
     }
   });
 
