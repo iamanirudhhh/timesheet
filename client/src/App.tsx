@@ -9,6 +9,7 @@ import Landing from "@/pages/landing";
 import TimesheetPage from "@/pages/timesheet";
 import AdminDashboard from "@/pages/admin-dashboard";
 import PrincipalDashboard from "@/pages/principal-dashboard";
+import HistoryPage from "@/pages/history";
 import { USER_ROLES } from "@shared/schema";
 
 function AdminRoute() {
@@ -49,6 +50,7 @@ function Router() {
       ) : (
         <>
           <Route path="/" component={TimesheetPage} />
+          <Route path="/history" component={HistoryPage} />
           <Route path="/admin" component={AdminRoute} />
           <Route path="/principal" component={PrincipalRoute} />
         </>

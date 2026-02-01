@@ -255,6 +255,118 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Get user's timesheet history organized by year/month/week
+  app.get('/api/timesheets/history/organized', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const timesheets = await storage.getTimesheetsByUser(userId);
+      
+      // Organize by year -> month -> week
+      const organized: Record<string, Record<string, any[]>> = {};
+      
+      timesheets.forEach((ts: any) => {
+        if (!ts.weekEnding) return;
+        
+        const date = new Date(ts.weekEnding);
+        const year = date.getFullYear().toString();
+        const month = date.toLocaleString('default', { month: 'long' });
+        
+        if (!organized[year]) organized[year] = {};
+        if (!organized[year][month]) organized[year][month] = [];
+        
+        organized[year][month].push({
+          id: ts.id,
+          weekEnding: ts.weekEnding,
+          status: ts.status,
+          totalHours: ts.totalHours,
+          totalKilometers: ts.totalKilometers,
+          submittedAt: ts.submittedAt,
+          approvedAt: ts.approvedAt,
+        });
+      });
+      
+      res.json(organized);
+    } catch (error) {
+      console.error("Error fetching organized history:", error);
+      res.status(500).json({ message: "Failed to fetch timesheet history" });
+    }
+  });
+
+  // Get user employment summary/stats
+  app.get('/api/users/:id/employment-summary', isAuthenticated, async (req: any, res) => {
+    try {
+      const requesterId = req.user.claims.sub;
+      const targetUserId = req.params.id;
+      
+      const requester = await storage.getUser(requesterId);
+      
+      // Users can only view their own summary unless admin/principal
+      if (targetUserId !== requesterId && 
+          requester?.role !== USER_ROLES.ADMIN && 
+          requester?.role !== USER_ROLES.PRINCIPAL) {
+        return res.status(403).json({ message: "Cannot view other users' employment summary" });
+      }
+      
+      const targetUser = await storage.getUser(targetUserId);
+      if (!targetUser) {
+        return res.status(404).json({ message: "User not found" });
+      }
+      
+      const timesheets = await storage.getTimesheetsByUser(targetUserId);
+      const approvedTimesheets = timesheets.filter((ts: any) => ts.status === 'approved');
+      
+      // Calculate totals
+      let totalOrdinaryHours = 0;
+      let totalOvertimeR1 = 0;
+      let totalOvertimeR2 = 0;
+      let totalSickLeave = 0;
+      let totalAnnualLeave = 0;
+      let totalRdo = 0;
+      let totalKilometers = 0;
+      
+      approvedTimesheets.forEach((ts: any) => {
+        totalOrdinaryHours += ts.totalHours || 0;
+        totalOvertimeR1 += ts.overtimeR1 || 0;
+        totalOvertimeR2 += ts.overtimeR2 || 0;
+        totalSickLeave += ts.sickLeave || 0;
+        totalAnnualLeave += ts.annualLeave || 0;
+        totalRdo += ts.rdo || 0;
+        totalKilometers += ts.totalKilometers || 0;
+      });
+      
+      res.json({
+        user: {
+          id: targetUser.id,
+          firstName: targetUser.firstName,
+          lastName: targetUser.lastName,
+          email: targetUser.email,
+          employmentStartDate: targetUser.employmentStartDate,
+          employmentEndDate: targetUser.employmentEndDate,
+          isActive: targetUser.isActive,
+        },
+        summary: {
+          totalTimesheets: timesheets.length,
+          approvedTimesheets: approvedTimesheets.length,
+          pendingTimesheets: timesheets.filter((ts: any) => ts.status === 'submitted').length,
+          draftTimesheets: timesheets.filter((ts: any) => ts.status === 'draft').length,
+        },
+        totals: {
+          ordinaryHours: totalOrdinaryHours,
+          overtimeR1: totalOvertimeR1,
+          overtimeR2: totalOvertimeR2,
+          sickLeave: totalSickLeave,
+          annualLeave: totalAnnualLeave,
+          rdo: totalRdo,
+          kilometers: totalKilometers,
+          totalHoursWorked: totalOrdinaryHours + totalOvertimeR1 + totalOvertimeR2,
+        },
+      });
+    } catch (error) {
+      console.error("Error fetching employment summary:", error);
+      res.status(500).json({ message: "Failed to fetch employment summary" });
+    }
+  });
+
   app.get('/api/timesheets/:id', isAuthenticated, async (req: any, res) => {
     try {
       const timesheet = await storage.getTimesheetById(req.params.id);
@@ -535,6 +647,80 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error fetching pending timesheets:", error);
       res.status(500).json({ message: "Failed to fetch pending timesheets" });
+    }
+  });
+
+  // Workforce summary (admin only)
+  app.get('/api/admin/workforce-summary', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const { weekEnding } = req.query;
+      const users = await storage.getAllUsers();
+      const allTimesheets = await storage.getAllTimesheets({});
+      
+      // Filter by week if specified
+      const timesheets = weekEnding
+        ? allTimesheets.filter((ts: any) => ts.weekEnding === weekEnding)
+        : allTimesheets;
+      
+      // Calculate workforce totals
+      let totalHours = 0;
+      let totalOvertime = 0;
+      let totalKilometers = 0;
+      let totalSickLeave = 0;
+      let totalAnnualLeave = 0;
+      
+      const submittedCount = timesheets.filter((ts: any) => ts.status === 'submitted').length;
+      const approvedCount = timesheets.filter((ts: any) => ts.status === 'approved').length;
+      const pendingCount = submittedCount;
+      
+      timesheets.forEach((ts: any) => {
+        if (ts.status === 'approved') {
+          totalHours += ts.totalHours || 0;
+          totalOvertime += (ts.overtimeR1 || 0) + (ts.overtimeR2 || 0);
+          totalKilometers += ts.totalKilometers || 0;
+          totalSickLeave += ts.sickLeave || 0;
+          totalAnnualLeave += ts.annualLeave || 0;
+        }
+      });
+      
+      // Find overdue submissions (users without timesheet for current week)
+      const activeUsers = users.filter((u: any) => u.isActive);
+      const usersWithTimesheets = new Set(timesheets.map((ts: any) => ts.userId));
+      const overdueUsers = activeUsers.filter((u: any) => !usersWithTimesheets.has(u.id));
+      
+      // Compliance flags
+      const complianceFlags = {
+        overdueSubmissions: overdueUsers.length,
+        pendingApprovals: pendingCount,
+        highOvertimeAlerts: timesheets.filter((ts: any) => 
+          ((ts.overtimeR1 || 0) + (ts.overtimeR2 || 0)) > 10
+        ).length,
+      };
+      
+      res.json({
+        totalEmployees: activeUsers.length,
+        timesheetStats: {
+          submitted: submittedCount,
+          approved: approvedCount,
+          pending: pendingCount,
+        },
+        totals: {
+          hours: totalHours,
+          overtime: totalOvertime,
+          kilometers: totalKilometers,
+          sickLeave: totalSickLeave,
+          annualLeave: totalAnnualLeave,
+        },
+        complianceFlags,
+        overdueUsers: overdueUsers.map((u: any) => ({
+          id: u.id,
+          name: `${u.firstName} ${u.lastName}`,
+          email: u.email,
+        })),
+      });
+    } catch (error) {
+      console.error("Error fetching workforce summary:", error);
+      res.status(500).json({ message: "Failed to fetch workforce summary" });
     }
   });
 
@@ -848,6 +1034,302 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Get user roles list (for admin UI)
   app.get('/api/admin/user-roles', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
     res.json(USER_ROLES);
+  });
+
+  // Export timesheet as CSV
+  app.get('/api/timesheets/:id/export/csv', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const timesheetId = req.params.id;
+      
+      const timesheet = await storage.getTimesheetById(timesheetId);
+      if (!timesheet) {
+        return res.status(404).json({ message: "Timesheet not found" });
+      }
+      
+      // Check permission - user can export their own, admin can export any
+      const user = await storage.getUser(userId);
+      if (timesheet.userId !== userId && user?.role !== USER_ROLES.ADMIN && user?.role !== USER_ROLES.PRINCIPAL) {
+        return res.status(403).json({ message: "Cannot export other users' timesheets" });
+      }
+      
+      // Generate CSV
+      const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+      const dayLabels = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+      
+      let csv = 'Day,Start,Finish,Hours,Jobs,Total KM,Leave Type,Comments\n';
+      
+      days.forEach((day, index) => {
+        const entry = (timesheet as any)[day] || {};
+        const jobs = entry.jobs?.map((j: any) => `${j.jobNo || ''} - ${j.location || ''}`).join('; ') || '';
+        csv += `${dayLabels[index]},${entry.start || ''},${entry.finish || ''},${entry.hours || 0},"${jobs}",${entry.totalKilometers || 0},${entry.leaveType || 'none'},"${entry.comments || ''}"\n`;
+      });
+      
+      csv += `\nSummary\n`;
+      csv += `Employee,${timesheet.employeeName}\n`;
+      csv += `Week Ending,${timesheet.weekEnding}\n`;
+      csv += `Total Hours,${timesheet.totalHours || 0}\n`;
+      csv += `Overtime R1,${timesheet.overtimeR1 || 0}\n`;
+      csv += `Overtime R2,${timesheet.overtimeR2 || 0}\n`;
+      csv += `Total Kilometers,${timesheet.totalKilometers || 0}\n`;
+      csv += `Status,${timesheet.status}\n`;
+      
+      // Log export
+      await storage.createAuditLog({
+        userId,
+        timesheetId,
+        action: 'export_csv',
+        details: { format: 'csv' },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+      
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', `attachment; filename="timesheet-${timesheet.weekEnding}.csv"`);
+      res.send(csv);
+    } catch (error) {
+      console.error("Failed to export CSV:", error);
+      res.status(500).json({ message: "Failed to export timesheet" });
+    }
+  });
+
+  // Export timesheet as PDF
+  app.get('/api/timesheets/:id/export/pdf', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const timesheetId = req.params.id;
+      
+      const timesheet = await storage.getTimesheetById(timesheetId);
+      if (!timesheet) {
+        return res.status(404).json({ message: "Timesheet not found" });
+      }
+      
+      // Check permission
+      const user = await storage.getUser(userId);
+      if (timesheet.userId !== userId && user?.role !== USER_ROLES.ADMIN && user?.role !== USER_ROLES.PRINCIPAL) {
+        return res.status(403).json({ message: "Cannot export other users' timesheets" });
+      }
+      
+      // Dynamic import for PDFKit
+      const PDFDocument = (await import('pdfkit')).default;
+      const doc = new PDFDocument({ margin: 50 });
+      
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="timesheet-${timesheet.weekEnding}.pdf"`);
+      
+      doc.pipe(res);
+      
+      // Header
+      doc.fontSize(20).text('Prestige Plumbing & Drains', { align: 'center' });
+      doc.fontSize(16).text('Weekly Timesheet', { align: 'center' });
+      doc.moveDown();
+      
+      // Employee info
+      doc.fontSize(12);
+      doc.text(`Employee: ${timesheet.employeeName}`);
+      doc.text(`Week Ending: ${timesheet.weekEnding}`);
+      doc.text(`Status: ${timesheet.status?.toUpperCase()}`);
+      doc.moveDown();
+      
+      // Daily entries table
+      const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+      const dayLabels = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+      
+      doc.fontSize(10);
+      doc.text('Day', 50, doc.y, { continued: true, width: 70 });
+      doc.text('Start', 120, doc.y, { continued: true, width: 50 });
+      doc.text('Finish', 170, doc.y, { continued: true, width: 50 });
+      doc.text('Hours', 220, doc.y, { continued: true, width: 40 });
+      doc.text('KM', 260, doc.y, { continued: true, width: 40 });
+      doc.text('Leave', 300, doc.y);
+      doc.moveDown(0.5);
+      
+      doc.moveTo(50, doc.y).lineTo(550, doc.y).stroke();
+      doc.moveDown(0.5);
+      
+      days.forEach((day, index) => {
+        const entry = (timesheet as any)[day] || {};
+        doc.text(dayLabels[index], 50, doc.y, { continued: true, width: 70 });
+        doc.text(entry.start || '-', 120, doc.y, { continued: true, width: 50 });
+        doc.text(entry.finish || '-', 170, doc.y, { continued: true, width: 50 });
+        doc.text(String(entry.hours || 0), 220, doc.y, { continued: true, width: 40 });
+        doc.text(String(entry.totalKilometers || 0), 260, doc.y, { continued: true, width: 40 });
+        doc.text(entry.leaveType || '-', 300, doc.y);
+        doc.moveDown(0.3);
+      });
+      
+      doc.moveDown();
+      doc.moveTo(50, doc.y).lineTo(550, doc.y).stroke();
+      doc.moveDown();
+      
+      // Summary
+      doc.fontSize(12).text('Summary', { underline: true });
+      doc.fontSize(10);
+      doc.text(`Total Hours: ${timesheet.totalHours || 0}`);
+      doc.text(`Overtime R1: ${timesheet.overtimeR1 || 0}`);
+      doc.text(`Overtime R2: ${timesheet.overtimeR2 || 0}`);
+      doc.text(`Sick Leave: ${timesheet.sickLeave || 0}`);
+      doc.text(`Annual Leave: ${timesheet.annualLeave || 0}`);
+      doc.text(`RDO: ${timesheet.rdo || 0}`);
+      doc.text(`Total Kilometers: ${timesheet.totalKilometers || 0}`);
+      
+      doc.moveDown(2);
+      
+      // Signatures section
+      if (timesheet.employeeSignature) {
+        doc.text('Employee Signature: [Signed]');
+      }
+      if (timesheet.signatureDate) {
+        doc.text(`Signature Date: ${timesheet.signatureDate}`);
+      }
+      
+      // Employee declaration
+      if (timesheet.employeeDeclaration) {
+        doc.moveDown();
+        doc.fontSize(8).text('I declare that the information provided in this timesheet is true and accurate.');
+      }
+      
+      // Footer with submission info
+      doc.moveDown(2);
+      doc.fontSize(8);
+      if (timesheet.submittedAt) {
+        doc.text(`Submitted: ${new Date(timesheet.submittedAt).toLocaleString()}`);
+      }
+      if (timesheet.approvedAt) {
+        doc.text(`Approved: ${new Date(timesheet.approvedAt).toLocaleString()}`);
+      }
+      
+      doc.end();
+      
+      // Log export
+      await storage.createAuditLog({
+        userId,
+        timesheetId,
+        action: 'export_pdf',
+        details: { format: 'pdf' },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+      
+    } catch (error) {
+      console.error("Failed to export PDF:", error);
+      res.status(500).json({ message: "Failed to export timesheet" });
+    }
+  });
+
+  // Export multiple timesheets as combined PDF (admin only)
+  app.post('/api/admin/timesheets/export/pdf', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { timesheetIds, weekEnding } = req.body;
+      
+      if (!timesheetIds || !Array.isArray(timesheetIds) || timesheetIds.length === 0) {
+        return res.status(400).json({ message: "No timesheets selected for export" });
+      }
+      
+      const PDFDocument = (await import('pdfkit')).default;
+      const doc = new PDFDocument({ margin: 50 });
+      
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="timesheets-${weekEnding || 'combined'}.pdf"`);
+      
+      doc.pipe(res);
+      
+      for (let i = 0; i < timesheetIds.length; i++) {
+        const timesheet = await storage.getTimesheetById(timesheetIds[i]);
+        if (!timesheet) continue;
+        
+        if (i > 0) {
+          doc.addPage();
+        }
+        
+        // Header
+        doc.fontSize(20).text('Prestige Plumbing & Drains', { align: 'center' });
+        doc.fontSize(16).text('Weekly Timesheet', { align: 'center' });
+        doc.moveDown();
+        
+        // Employee info
+        doc.fontSize(12);
+        doc.text(`Employee: ${timesheet.employeeName}`);
+        doc.text(`Week Ending: ${timesheet.weekEnding}`);
+        doc.text(`Status: ${timesheet.status?.toUpperCase()}`);
+        doc.moveDown();
+        
+        // Daily entries
+        const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+        const dayLabels = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+        
+        doc.fontSize(10);
+        days.forEach((day, index) => {
+          const entry = (timesheet as any)[day] || {};
+          doc.text(`${dayLabels[index]}: ${entry.start || '-'} - ${entry.finish || '-'} (${entry.hours || 0}h)`);
+        });
+        
+        doc.moveDown();
+        doc.text(`Total Hours: ${timesheet.totalHours || 0}`);
+        doc.text(`Total Kilometers: ${timesheet.totalKilometers || 0}`);
+      }
+      
+      doc.end();
+      
+      // Log export
+      await storage.createAuditLog({
+        userId,
+        action: 'export_combined_pdf',
+        details: { timesheetIds, count: timesheetIds.length },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+      
+    } catch (error) {
+      console.error("Failed to export combined PDF:", error);
+      res.status(500).json({ message: "Failed to export timesheets" });
+    }
+  });
+
+  // Export timesheets as CSV (admin only - payroll export)
+  app.post('/api/admin/timesheets/export/csv', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { timesheetIds, weekEnding } = req.body;
+      
+      if (!timesheetIds || !Array.isArray(timesheetIds) || timesheetIds.length === 0) {
+        return res.status(400).json({ message: "No timesheets selected for export" });
+      }
+      
+      let csv = 'Employee,Week Ending,Mon Hours,Tue Hours,Wed Hours,Thu Hours,Fri Hours,Sat Hours,Sun Hours,Total Hours,Overtime R1,Overtime R2,Sick Leave,Annual Leave,RDO,Total KM,Status\n';
+      
+      for (const id of timesheetIds) {
+        const ts = await storage.getTimesheetById(id);
+        if (!ts) continue;
+        
+        const mon = (ts as any).monday?.hours || 0;
+        const tue = (ts as any).tuesday?.hours || 0;
+        const wed = (ts as any).wednesday?.hours || 0;
+        const thu = (ts as any).thursday?.hours || 0;
+        const fri = (ts as any).friday?.hours || 0;
+        const sat = (ts as any).saturday?.hours || 0;
+        const sun = (ts as any).sunday?.hours || 0;
+        
+        csv += `"${ts.employeeName}",${ts.weekEnding},${mon},${tue},${wed},${thu},${fri},${sat},${sun},${ts.totalHours || 0},${ts.overtimeR1 || 0},${ts.overtimeR2 || 0},${ts.sickLeave || 0},${ts.annualLeave || 0},${ts.rdo || 0},${ts.totalKilometers || 0},${ts.status}\n`;
+      }
+      
+      // Log export
+      await storage.createAuditLog({
+        userId,
+        action: 'export_payroll_csv',
+        details: { timesheetIds, count: timesheetIds.length },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+      
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', `attachment; filename="payroll-${weekEnding || 'export'}.csv"`);
+      res.send(csv);
+    } catch (error) {
+      console.error("Failed to export CSV:", error);
+      res.status(500).json({ message: "Failed to export timesheets" });
+    }
   });
 
   const httpServer = createServer(app);

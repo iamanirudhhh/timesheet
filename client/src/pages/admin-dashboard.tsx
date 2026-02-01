@@ -20,7 +20,11 @@ import {
   Eye,
   Lock,
   Unlock,
-  AlertCircle
+  AlertCircle,
+  Download,
+  FileSpreadsheet,
+  TrendingUp,
+  AlertTriangle
 } from "lucide-react";
 import { Link } from "wouter";
 import type { Timesheet, User } from "@shared/schema";
@@ -63,6 +67,81 @@ export default function AdminDashboard() {
   const { data: allUsers = [], isLoading: usersLoading } = useQuery<User[]>({
     queryKey: ["/api/admin/users"],
   });
+
+  const { data: workforceSummary } = useQuery<{
+    totalEmployees: number;
+    timesheetStats: { submitted: number; approved: number; pending: number };
+    totals: { hours: number; overtime: number; kilometers: number; sickLeave: number; annualLeave: number };
+    complianceFlags: { overdueSubmissions: number; pendingApprovals: number; highOvertimeAlerts: number };
+    overdueUsers: { id: string; name: string; email: string }[];
+  }>({
+    queryKey: ["/api/admin/workforce-summary"],
+  });
+
+  const [selectedForExport, setSelectedForExport] = useState<string[]>([]);
+
+  const handleExportCSV = async () => {
+    if (selectedForExport.length === 0) {
+      toast({ title: "No timesheets selected", description: "Please select timesheets to export.", variant: "destructive" });
+      return;
+    }
+    try {
+      const response = await fetch('/api/admin/timesheets/export/csv', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ timesheetIds: selectedForExport }),
+        credentials: 'include',
+      });
+      if (!response.ok) throw new Error('Export failed');
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'payroll-export.csv';
+      a.click();
+      window.URL.revokeObjectURL(url);
+      toast({ title: "Export Complete", description: "CSV file downloaded successfully." });
+    } catch {
+      toast({ title: "Export Failed", description: "Failed to export timesheets.", variant: "destructive" });
+    }
+  };
+
+  const handleExportPDF = async () => {
+    if (selectedForExport.length === 0) {
+      toast({ title: "No timesheets selected", description: "Please select timesheets to export.", variant: "destructive" });
+      return;
+    }
+    try {
+      const response = await fetch('/api/admin/timesheets/export/pdf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ timesheetIds: selectedForExport }),
+        credentials: 'include',
+      });
+      if (!response.ok) throw new Error('Export failed');
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'timesheets-combined.pdf';
+      a.click();
+      window.URL.revokeObjectURL(url);
+      toast({ title: "Export Complete", description: "PDF file downloaded successfully." });
+    } catch {
+      toast({ title: "Export Failed", description: "Failed to export timesheets.", variant: "destructive" });
+    }
+  };
+
+  const toggleTimesheetSelection = (id: string) => {
+    setSelectedForExport(prev => 
+      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
+    );
+  };
+
+  const selectAllApproved = () => {
+    const approvedIds = allTimesheets.filter(t => t.status === 'approved').map(t => t.id);
+    setSelectedForExport(approvedIds);
+  };
 
   const approveMutation = useMutation({
     mutationFn: async (timesheetId: string) => {
@@ -223,12 +302,15 @@ export default function AdminDashboard() {
         </div>
 
         <Tabs defaultValue="pending" className="w-full">
-          <TabsList className="grid w-full grid-cols-3">
+          <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="pending" data-testid="tab-pending">
               Pending ({pendingCount})
             </TabsTrigger>
             <TabsTrigger value="all" data-testid="tab-all">
               All Timesheets
+            </TabsTrigger>
+            <TabsTrigger value="reports" data-testid="tab-reports">
+              Reports
             </TabsTrigger>
             <TabsTrigger value="users" data-testid="tab-users">
               Users ({allUsers.length})
@@ -407,6 +489,137 @@ export default function AdminDashboard() {
                 )}
               </CardContent>
             </Card>
+          </TabsContent>
+
+          <TabsContent value="reports" className="mt-4">
+            <div className="grid gap-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <TrendingUp className="w-5 h-5" />
+                    Workforce Summary
+                  </CardTitle>
+                  <CardDescription>Overview of workforce hours and leave</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {workforceSummary ? (
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                      <div className="text-center p-4 bg-muted rounded-lg">
+                        <p className="text-2xl font-bold">{workforceSummary.totals.hours.toFixed(1)}</p>
+                        <p className="text-xs text-muted-foreground">Total Hours</p>
+                      </div>
+                      <div className="text-center p-4 bg-muted rounded-lg">
+                        <p className="text-2xl font-bold">{workforceSummary.totals.overtime.toFixed(1)}</p>
+                        <p className="text-xs text-muted-foreground">Total Overtime</p>
+                      </div>
+                      <div className="text-center p-4 bg-muted rounded-lg">
+                        <p className="text-2xl font-bold">{workforceSummary.totals.sickLeave.toFixed(1)}</p>
+                        <p className="text-xs text-muted-foreground">Sick Leave Hours</p>
+                      </div>
+                      <div className="text-center p-4 bg-muted rounded-lg">
+                        <p className="text-2xl font-bold">{workforceSummary.totals.annualLeave.toFixed(1)}</p>
+                        <p className="text-xs text-muted-foreground">Annual Leave Hours</p>
+                      </div>
+                      <div className="text-center p-4 bg-muted rounded-lg">
+                        <p className="text-2xl font-bold">{workforceSummary.totals.kilometers}</p>
+                        <p className="text-xs text-muted-foreground">Total KM Travelled</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-center py-4 text-muted-foreground">Loading workforce data...</p>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <AlertTriangle className="w-5 h-5" />
+                    Compliance Flags
+                  </CardTitle>
+                  <CardDescription>Issues requiring attention</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {workforceSummary ? (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between p-3 border rounded-lg">
+                        <div className="flex items-center gap-3">
+                          <Clock className="w-5 h-5 text-amber-500" />
+                          <span>Overdue Submissions</span>
+                        </div>
+                        <Badge variant={workforceSummary.complianceFlags.overdueSubmissions > 0 ? "destructive" : "secondary"}>
+                          {workforceSummary.complianceFlags.overdueSubmissions}
+                        </Badge>
+                      </div>
+                      <div className="flex items-center justify-between p-3 border rounded-lg">
+                        <div className="flex items-center gap-3">
+                          <FileText className="w-5 h-5 text-blue-500" />
+                          <span>Pending Approvals</span>
+                        </div>
+                        <Badge variant={workforceSummary.complianceFlags.pendingApprovals > 0 ? "default" : "secondary"}>
+                          {workforceSummary.complianceFlags.pendingApprovals}
+                        </Badge>
+                      </div>
+                      <div className="flex items-center justify-between p-3 border rounded-lg">
+                        <div className="flex items-center gap-3">
+                          <AlertTriangle className="w-5 h-5 text-orange-500" />
+                          <span>High Overtime Alerts</span>
+                        </div>
+                        <Badge variant={workforceSummary.complianceFlags.highOvertimeAlerts > 0 ? "destructive" : "secondary"}>
+                          {workforceSummary.complianceFlags.highOvertimeAlerts}
+                        </Badge>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-center py-4 text-muted-foreground">Loading compliance data...</p>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Download className="w-5 h-5" />
+                    Export Timesheets
+                  </CardTitle>
+                  <CardDescription>Export approved timesheets for payroll</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap gap-2">
+                      <Button variant="outline" size="sm" onClick={selectAllApproved} data-testid="button-select-all-approved">
+                        Select All Approved ({allTimesheets.filter(t => t.status === 'approved').length})
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => setSelectedForExport([])} data-testid="button-clear-selection">
+                        Clear Selection
+                      </Button>
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      {selectedForExport.length} timesheet(s) selected for export
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button 
+                        onClick={handleExportCSV} 
+                        disabled={selectedForExport.length === 0}
+                        data-testid="button-export-csv"
+                      >
+                        <FileSpreadsheet className="w-4 h-4 mr-2" />
+                        Export CSV (Payroll)
+                      </Button>
+                      <Button 
+                        variant="outline"
+                        onClick={handleExportPDF} 
+                        disabled={selectedForExport.length === 0}
+                        data-testid="button-export-pdf"
+                      >
+                        <Download className="w-4 h-4 mr-2" />
+                        Export Combined PDF
+                      </Button>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
           </TabsContent>
 
           <TabsContent value="users" className="mt-4">

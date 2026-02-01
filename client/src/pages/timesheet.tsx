@@ -345,6 +345,16 @@ export default function TimesheetPage() {
                 </Button>
               </Link>
             )}
+            <Link href="/history">
+              <Button
+                variant="ghost"
+                size="icon"
+                data-testid="button-history"
+                title="Timesheet History"
+              >
+                <History className="w-4 h-4" />
+              </Button>
+            </Link>
             {(user?.role === USER_ROLES.ADMIN || user?.role === USER_ROLES.PRINCIPAL) && (
               <Link href="/admin">
                 <Button
