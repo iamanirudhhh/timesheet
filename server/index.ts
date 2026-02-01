@@ -1,8 +1,106 @@
 import express, { type Request, Response, NextFunction } from "express";
+import helmet from "helmet";
+import rateLimit from "express-rate-limit";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 
 const app = express();
+
+// Security headers with helmet
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      fontSrc: ["'self'", "https://fonts.gstatic.com"],
+      imgSrc: ["'self'", "data:", "https:", "blob:"],
+      connectSrc: ["'self'", "https://replit.com", "wss:", "ws:"],
+      frameSrc: ["'self'", "https://replit.com"],
+    },
+  },
+  crossOriginEmbedderPolicy: false,
+  crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
+}));
+
+// Global rate limiter - 100 requests per minute per IP
+const globalLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 100,
+  message: { message: "Too many requests, please try again later." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use(globalLimiter);
+
+// Strict rate limiter for auth endpoints - 10 attempts per 15 minutes
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 10,
+  message: { message: "Too many login attempts, please try again after 15 minutes." },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true, // Only count failed attempts
+});
+
+// Apply auth limiter to login/auth routes
+app.use("/api/login", authLimiter);
+app.use("/api/auth", authLimiter);
+
+// Rate limiter for sensitive admin actions - 20 per hour
+const adminActionLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 20,
+  message: { message: "Too many sensitive actions, please try again later." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use("/api/principal", adminActionLimiter);
+app.use("/api/admin/users/:id/role", adminActionLimiter);
+app.use("/api/admin/users/:id/permissions", adminActionLimiter);
+
+// CSRF protection - validate Origin header for mutating requests
+app.use((req: Request, res: Response, next: NextFunction) => {
+  // Skip for safe methods
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    return next();
+  }
+  
+  // Skip for non-API routes
+  if (!req.path.startsWith('/api')) {
+    return next();
+  }
+  
+  // Check Origin or Referer header
+  const origin = req.headers.origin || req.headers.referer;
+  const host = req.headers.host;
+  
+  if (origin && host) {
+    try {
+      const originUrl = new URL(origin);
+      const hostParts = host.split(':');
+      const hostName = hostParts[0];
+      
+      // Allow requests from same host or from Replit domains
+      if (originUrl.hostname === hostName || 
+          originUrl.hostname.endsWith('.replit.dev') ||
+          originUrl.hostname.endsWith('.repl.co') ||
+          originUrl.hostname === 'replit.com') {
+        return next();
+      }
+    } catch (e) {
+      // Invalid URL, continue to check
+    }
+  }
+  
+  // For requests without Origin (same-origin requests), allow them
+  if (!origin) {
+    return next();
+  }
+  
+  log(`CSRF blocked: Origin ${origin} does not match host ${host}`);
+  return res.status(403).json({ message: "CSRF validation failed" });
+});
 
 declare module 'http' {
   interface IncomingMessage {
