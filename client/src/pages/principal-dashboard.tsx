@@ -233,11 +233,11 @@ export default function PrincipalDashboard() {
   const [payCategory, setPayCategory] = useState("");
 
   // Xero queries
-  const { data: payrollReadiness } = useQuery<any>({
+  const { data: payrollReadiness, isLoading: payrollReadinessLoading, isError: payrollReadinessError } = useQuery<any>({
     queryKey: ["/api/admin/xero/payroll-readiness"],
   });
 
-  const { data: xeroExports = [] } = useQuery<any[]>({
+  const { data: xeroExports = [], isLoading: xeroExportsLoading, isError: xeroExportsError } = useQuery<any[]>({
     queryKey: ["/api/admin/xero/exports"],
   });
 
@@ -271,6 +271,22 @@ export default function PrincipalDashboard() {
     },
     onError: () => {
       toast({ title: "Error", description: "Failed to unlink Xero employee.", variant: "destructive" });
+    },
+  });
+
+  const exportXeroMutation = useMutation({
+    mutationFn: async (timesheetIds: string[]) => {
+      const response = await apiRequest("POST", "/api/admin/xero/export", { timesheetIds });
+      return response;
+    },
+    onSuccess: () => {
+      toast({ title: "Export Successful", description: "Timesheets have been exported to Xero-compatible CSV." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/xero/exports"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/xero/payroll-readiness"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/timesheets"] });
+    },
+    onError: (error: any) => {
+      toast({ title: "Export Failed", description: error?.message || "Failed to export to Xero.", variant: "destructive" });
     },
   });
 
@@ -617,16 +633,31 @@ export default function PrincipalDashboard() {
                       )}
 
                       <Button 
-                        disabled={!payrollReadiness.canExport}
+                        disabled={!payrollReadiness.canExport || exportXeroMutation.isPending || payrollReadiness.readyCount === 0}
                         className="w-full"
+                        onClick={() => {
+                          const readyTimesheetIds = payrollReadiness.readyTimesheets?.map((t: any) => t.id) || [];
+                          if (readyTimesheetIds.length > 0) {
+                            exportXeroMutation.mutate(readyTimesheetIds);
+                          }
+                        }}
                         data-testid="button-export-xero"
                       >
                         <Download className="w-4 h-4 mr-2" />
-                        Export {payrollReadiness.readyCount} Timesheets to Xero
+                        {exportXeroMutation.isPending ? "Exporting..." : `Export ${payrollReadiness.readyCount} Timesheets to Xero`}
+                      </Button>
+                    </div>
+                  ) : payrollReadinessLoading ? (
+                    <p className="text-center text-muted-foreground py-4">Loading payroll status...</p>
+                  ) : payrollReadinessError ? (
+                    <div className="text-center py-4">
+                      <p className="text-destructive">Failed to load payroll readiness status.</p>
+                      <Button variant="outline" size="sm" className="mt-2" onClick={() => queryClient.invalidateQueries({ queryKey: ["/api/admin/xero/payroll-readiness"] })}>
+                        Retry
                       </Button>
                     </div>
                   ) : (
-                    <p className="text-center text-muted-foreground py-4">Loading payroll status...</p>
+                    <p className="text-center text-muted-foreground py-4">No payroll data available.</p>
                   )}
                 </CardContent>
               </Card>
@@ -640,7 +671,16 @@ export default function PrincipalDashboard() {
                   <CardDescription>Recent Xero payroll exports</CardDescription>
                 </CardHeader>
                 <CardContent>
-                  {xeroExports.length > 0 ? (
+                  {xeroExportsLoading ? (
+                    <p className="text-center text-muted-foreground py-4">Loading export history...</p>
+                  ) : xeroExportsError ? (
+                    <div className="text-center py-4">
+                      <p className="text-destructive">Failed to load export history.</p>
+                      <Button variant="outline" size="sm" className="mt-2" onClick={() => queryClient.invalidateQueries({ queryKey: ["/api/admin/xero/exports"] })}>
+                        Retry
+                      </Button>
+                    </div>
+                  ) : xeroExports.length > 0 ? (
                     <Table>
                       <TableHeader>
                         <TableRow>

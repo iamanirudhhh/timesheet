@@ -127,6 +127,7 @@ Preferred communication style: Simple, everyday language.
    - `isAdmin` (legacy flag, kept for backwards compatibility)
    - `isActive` (boolean for account status)
    - `employmentStartDate`, `employmentEndDate`
+   - Xero Payroll Integration: `xeroEmployeeId`, `employmentType` (FT/PT/Casual/Apprentice), `payCategory` (award/custom)
    - Timestamps for created/updated
 
 3. **Permissions Table** - Granular permissions for users
@@ -169,6 +170,26 @@ Preferred communication style: Simple, everyday language.
 
 6. **Settings Table** - Admin configuration
    - Key-value pairs for system settings
+
+7. **Xero Pay Item Mappings Table** - Maps timesheet categories to Xero earnings rates
+   - `id` (UUID primary key)
+   - `timesheetCategory` (e.g., 'ordinary_hours', 'overtime_r1', 'overtime_r2', 'annual_leave')
+   - `xeroEarningsRateId` (Xero earnings rate identifier)
+   - `xeroEarningsRateName` (display name)
+   - `isActive` (boolean)
+   - Timestamps
+
+8. **Xero Export Logs Table** - Track payroll exports for audit
+   - `id` (UUID primary key)
+   - `exportedBy` (foreign key to users)
+   - `exportedAt` (timestamp)
+   - `payPeriodEnd` (date)
+   - `employeeIds` (array of user IDs included)
+   - `timesheetIds` (array of timesheet IDs included)
+   - `totalOrdinaryHours`, `totalOvertimeHours`, `totalLeaveHours`
+   - `status` (pending/completed/failed)
+   - `errorMessage` (if failed)
+   - `fileName` (exported file name)
 
 **User Roles**:
 - **Employee (role=0)**: Submit timesheets, view own history, approve edits made by management
