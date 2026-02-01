@@ -268,3 +268,16 @@ Preferred communication style: Simple, everyday language.
 - `REPL_ID` - Replit application identifier (required for auth)
 - `ISSUER_URL` - OIDC issuer URL (defaults to Replit)
 - `NODE_ENV` - Environment flag (development/production)
+
+**Email Configuration** (for reminder engine):
+- `EMAIL_PROVIDER` - Email provider: 'smtp', 'sendgrid', 'resend', or 'none' (default: none)
+- `EMAIL_FROM` - Sender email address (e.g., 'noreply@yourcompany.com')
+- For SMTP: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`
+- For SendGrid: `SENDGRID_API_KEY` or `EMAIL_API_KEY`
+- For Resend: `RESEND_API_KEY` or `EMAIL_API_KEY`
+
+**Security Features**:
+- Helmet middleware for security headers (CSP, XSS protection, etc.)
+- Rate limiting: 100 requests/minute global, 10 login attempts/15 min, 20 admin actions/hour
+- CSRF protection via Origin header validation
+- Session cookies with SameSite=Lax attribute

@@ -12,6 +12,8 @@ import {
   TIMESHEET_STATUS 
 } from "@shared/schema";
 import { registerObjectStorageRoutes } from "./replit_integrations/object_storage";
+import { reminderScheduler } from "./reminderScheduler";
+import { emailService } from "./emailService";
 
 // Middleware to check if user has a specific permission
 const hasPermission = (permission: string) => {
@@ -2238,6 +2240,86 @@ export async function registerRoutes(app: Express): Promise<Server> {
     d.setDate(d.getDate() + diff);
     return d;
   }
+
+  // Reminder scheduler status and control endpoints
+  app.get('/api/admin/reminder-scheduler/status', isAuthenticated, isPrincipalAdmin, async (req, res) => {
+    try {
+      const status = reminderScheduler.getStatus();
+      const emailStatus = emailService.getStatus();
+      res.json({ ...status, email: emailStatus });
+    } catch (error) {
+      console.error("Failed to get scheduler status:", error);
+      res.status(500).json({ message: "Failed to get scheduler status" });
+    }
+  });
+
+  app.post('/api/admin/reminder-scheduler/start', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      await reminderScheduler.start();
+      await storage.createAuditLog({
+        userId: req.user?.claims?.sub,
+        action: 'reminder_scheduler_started',
+        details: {},
+      });
+      res.json({ message: "Reminder scheduler started", status: reminderScheduler.getStatus() });
+    } catch (error) {
+      console.error("Failed to start scheduler:", error);
+      res.status(500).json({ message: "Failed to start scheduler" });
+    }
+  });
+
+  app.post('/api/admin/reminder-scheduler/stop', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      reminderScheduler.stop();
+      await storage.createAuditLog({
+        userId: req.user?.claims?.sub,
+        action: 'reminder_scheduler_stopped',
+        details: {},
+      });
+      res.json({ message: "Reminder scheduler stopped", status: reminderScheduler.getStatus() });
+    } catch (error) {
+      console.error("Failed to stop scheduler:", error);
+      res.status(500).json({ message: "Failed to stop scheduler" });
+    }
+  });
+
+  app.post('/api/admin/reminder-scheduler/run-now', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      await reminderScheduler.runNow();
+      await storage.createAuditLog({
+        userId: req.user?.claims?.sub,
+        action: 'reminder_scheduler_manual_run',
+        details: {},
+      });
+      res.json({ message: "Reminder job triggered", status: reminderScheduler.getStatus() });
+    } catch (error) {
+      console.error("Failed to run scheduler:", error);
+      res.status(500).json({ message: "Failed to run scheduler" });
+    }
+  });
+
+  // Get reminder logs
+  app.get('/api/admin/reminder-logs', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const { userId, weekEnding, limit } = req.query;
+      const logs = await storage.getReminderLogs({
+        userId: userId as string,
+        weekEnding: weekEnding as string,
+        limit: limit ? parseInt(limit as string) : 100,
+      });
+      res.json(logs);
+    } catch (error) {
+      console.error("Failed to get reminder logs:", error);
+      res.status(500).json({ message: "Failed to get reminder logs" });
+    }
+  });
+
+  // Start reminder scheduler on server init (but don't block)
+  setTimeout(() => {
+    reminderScheduler.start().catch(err => {
+      console.error('[Server] Failed to start reminder scheduler:', err);
+    });
+  }, 5000);
 
   const httpServer = createServer(app);
   return httpServer;

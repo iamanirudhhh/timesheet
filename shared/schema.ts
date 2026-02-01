@@ -491,6 +491,25 @@ export const COMPLIANCE_RULE_TYPES = {
 
 export type ComplianceRuleType = typeof COMPLIANCE_RULE_TYPES[keyof typeof COMPLIANCE_RULE_TYPES];
 
+// Reminder Logs - tracks sent reminders to prevent duplicates
+export const reminderLogs = pgTable("reminder_logs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  weekEnding: date("week_ending").notNull(), // The pay period this reminder is for
+  reminderType: varchar("reminder_type").notNull(), // 'missing', 'overdue', 'rejected'
+  reminderNumber: integer("reminder_number").default(1).notNull(), // 1st, 2nd, 3rd reminder
+  sentAt: timestamp("sent_at").defaultNow().notNull(),
+  emailTo: varchar("email_to"), // Email address sent to
+  emailSubject: varchar("email_subject"),
+  emailStatus: varchar("email_status").default("pending").notNull(), // 'pending', 'sent', 'failed', 'skipped'
+  errorMessage: text("error_message"), // If sending failed
+  escalatedTo: varchar("escalated_to").references(() => users.id), // If escalated to admin
+  escalatedAt: timestamp("escalated_at"),
+});
+
+export type ReminderLog = typeof reminderLogs.$inferSelect;
+export type InsertReminderLog = typeof reminderLogs.$inferInsert;
+
 // Add audit actions for new features
 export const REMINDER_AUDIT_ACTIONS = {
   REMINDER_SENT: 'reminder_sent',

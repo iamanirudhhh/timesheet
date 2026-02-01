@@ -11,6 +11,7 @@ import {
   declarationVersions,
   complianceRules,
   complianceViolations,
+  reminderLogs,
   type User,
   type UpsertUser,
   type Timesheet,
@@ -35,6 +36,8 @@ import {
   type InsertComplianceRule,
   type ComplianceViolation,
   type InsertComplianceViolation,
+  type ReminderLog,
+  type InsertReminderLog,
   USER_ROLES,
   PERMISSION_KEYS,
 } from "@shared/schema";
@@ -655,6 +658,56 @@ export class DatabaseStorage implements IStorage {
     }
     
     return violations;
+  }
+
+  // Reminder engine methods
+  async getAllActiveUsers(): Promise<User[]> {
+    return await db.select().from(users).where(eq(users.isActive, true));
+  }
+
+  async getAdminUsers(): Promise<User[]> {
+    return await db.select().from(users)
+      .where(and(
+        eq(users.isActive, true),
+        sql`${users.role} >= ${USER_ROLES.ADMIN}`
+      ));
+  }
+
+  async getTimesheetByUserAndWeek(userId: string, weekEnding: string): Promise<Timesheet | undefined> {
+    const result = await db.select().from(timesheets)
+      .where(and(
+        eq(timesheets.userId, userId),
+        eq(timesheets.weekEnding, weekEnding)
+      ))
+      .limit(1);
+    return result[0];
+  }
+
+  async getReminderLogsForUserWeek(userId: string, weekEnding: string): Promise<ReminderLog[]> {
+    return await db.select().from(reminderLogs)
+      .where(and(
+        eq(reminderLogs.userId, userId),
+        eq(reminderLogs.weekEnding, weekEnding)
+      ))
+      .orderBy(desc(reminderLogs.sentAt));
+  }
+
+  async createReminderLog(log: InsertReminderLog): Promise<ReminderLog> {
+    const [result] = await db.insert(reminderLogs).values(log).returning();
+    return result;
+  }
+
+  async getReminderLogs(options?: { userId?: string; weekEnding?: string; limit?: number }): Promise<ReminderLog[]> {
+    let query = db.select().from(reminderLogs);
+    
+    if (options?.userId) {
+      query = query.where(eq(reminderLogs.userId, options.userId)) as any;
+    }
+    if (options?.weekEnding) {
+      query = query.where(eq(reminderLogs.weekEnding, options.weekEnding)) as any;
+    }
+    
+    return await query.orderBy(desc(reminderLogs.sentAt)).limit(options?.limit || 100);
   }
 }
 
