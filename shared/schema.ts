@@ -397,6 +397,112 @@ export const insertAuditLogSchema = createInsertSchema(auditLogs).omit({
   createdAt: true,
 });
 
+// Submission Reminders - tracks reminder schedules and sent reminders
+export const submissionReminders = pgTable("submission_reminders", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  weekEnding: date("week_ending").notNull(), // Which pay period this reminder is for
+  reminderCount: integer("reminder_count").default(0).notNull(), // Number of reminders sent
+  lastReminderSentAt: timestamp("last_reminder_sent_at"),
+  nextReminderScheduledAt: timestamp("next_reminder_scheduled_at"),
+  escalatedToAdmin: boolean("escalated_to_admin").default(false).notNull(),
+  escalatedAt: timestamp("escalated_at"),
+  status: varchar("status").default("pending").notNull(), // 'pending', 'submitted', 'escalated', 'cancelled'
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export type SubmissionReminder = typeof submissionReminders.$inferSelect;
+export type InsertSubmissionReminder = typeof submissionReminders.$inferInsert;
+
+// Reminder Settings - global reminder configuration
+export const reminderSettings = pgTable("reminder_settings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  isEnabled: boolean("is_enabled").default(true).notNull(),
+  reminderDay: integer("reminder_day").default(5).notNull(), // 0-6 (Sunday-Saturday), default Friday
+  reminderTime: varchar("reminder_time").default("09:00").notNull(), // 24-hour format
+  timezone: varchar("timezone").default("Australia/Sydney").notNull(),
+  maxReminders: integer("max_reminders").default(3).notNull(), // Max reminders before escalation
+  reminderIntervalHours: integer("reminder_interval_hours").default(24).notNull(), // Hours between reminders
+  escalateToAdminAfter: integer("escalate_to_admin_after").default(3).notNull(), // Escalate after N reminders
+  updatedBy: varchar("updated_by").references(() => users.id),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export type ReminderSettings = typeof reminderSettings.$inferSelect;
+export type InsertReminderSettings = typeof reminderSettings.$inferInsert;
+
+// Declaration Versions - versioned legal declaration text
+export const declarationVersions = pgTable("declaration_versions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  version: integer("version").notNull(),
+  declarationText: text("declaration_text").notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdBy: varchar("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow(),
+  effectiveFrom: timestamp("effective_from").defaultNow(),
+  effectiveTo: timestamp("effective_to"),
+});
+
+export type DeclarationVersion = typeof declarationVersions.$inferSelect;
+export type InsertDeclarationVersion = typeof declarationVersions.$inferInsert;
+
+// Compliance Rules - break time and overtime threshold rules
+export const complianceRules = pgTable("compliance_rules", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  ruleType: varchar("rule_type").notNull(), // 'break_time', 'overtime_daily', 'overtime_weekly', 'shift_length'
+  ruleName: varchar("rule_name").notNull(),
+  ruleDescription: text("rule_description"),
+  threshold: decimal("threshold", { precision: 5, scale: 2 }).notNull(), // Hours threshold
+  action: varchar("action").default("flag").notNull(), // 'flag', 'warn', 'block'
+  isActive: boolean("is_active").default(true).notNull(),
+  createdBy: varchar("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export type ComplianceRule = typeof complianceRules.$inferSelect;
+export type InsertComplianceRule = typeof complianceRules.$inferInsert;
+
+// Compliance Violations - logged violations of compliance rules
+export const complianceViolations = pgTable("compliance_violations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  timesheetId: varchar("timesheet_id").notNull().references(() => timesheets.id),
+  ruleId: varchar("rule_id").notNull().references(() => complianceRules.id),
+  dayOfWeek: varchar("day_of_week"), // 'monday', 'tuesday', etc.
+  violationDetails: jsonb("violation_details"), // { actualValue, threshold, message }
+  acknowledgedBy: varchar("acknowledged_by").references(() => users.id),
+  acknowledgedAt: timestamp("acknowledged_at"),
+  status: varchar("status").default("open").notNull(), // 'open', 'acknowledged', 'waived'
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export type ComplianceViolation = typeof complianceViolations.$inferSelect;
+export type InsertComplianceViolation = typeof complianceViolations.$inferInsert;
+
+// Compliance rule types
+export const COMPLIANCE_RULE_TYPES = {
+  BREAK_TIME: 'break_time',
+  OVERTIME_DAILY: 'overtime_daily',
+  OVERTIME_WEEKLY: 'overtime_weekly',
+  SHIFT_LENGTH: 'shift_length',
+  LONG_SHIFT_NO_BREAK: 'long_shift_no_break',
+} as const;
+
+export type ComplianceRuleType = typeof COMPLIANCE_RULE_TYPES[keyof typeof COMPLIANCE_RULE_TYPES];
+
+// Add audit actions for new features
+export const REMINDER_AUDIT_ACTIONS = {
+  REMINDER_SENT: 'reminder_sent',
+  REMINDER_ESCALATED: 'reminder_escalated',
+  REMINDER_SETTINGS_UPDATED: 'reminder_settings_updated',
+  DECLARATION_VERSION_CREATED: 'declaration_version_created',
+  COMPLIANCE_RULE_CREATED: 'compliance_rule_created',
+  COMPLIANCE_RULE_UPDATED: 'compliance_rule_updated',
+  COMPLIANCE_VIOLATION_FLAGGED: 'compliance_violation_flagged',
+  COMPLIANCE_VIOLATION_ACKNOWLEDGED: 'compliance_violation_acknowledged',
+} as const;
+
 // Relations
 export const usersRelations = relations(users, ({ many }) => ({
   timesheets: many(timesheets),

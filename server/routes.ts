@@ -305,7 +305,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       currentWeekEnd.setHours(0, 0, 0, 0);
       
       // Get last 4 weeks of week-ending dates
-      const weeksToCheck = [];
+      const weeksToCheck: string[] = [];
       for (let i = 0; i < 4; i++) {
         const weekEnd = new Date(currentWeekEnd);
         weekEnd.setDate(weekEnd.getDate() - (i * 7));
@@ -1255,14 +1255,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Reset user to default employee state
       const updatedUser = await storage.updateUser(targetUserId, {
-        role: USER_ROLES.EMPLOYEE,
+        role: USER_ROLES.USER,
         isActive: true,
       });
 
-      // Delete all custom permissions
-      const permissions = await storage.getPermissionsByUser(targetUserId);
-      for (const perm of permissions) {
-        await storage.deletePermission(perm.id);
+      // Revoke all custom permissions
+      const userPermissions = await storage.getUserPermissions(targetUserId);
+      for (const perm of userPermissions) {
+        await storage.revokePermission(targetUserId, perm.permission);
       }
 
       await storage.createAuditLog({
@@ -1923,6 +1923,321 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(500).json({ message: "Failed to get export history" });
     }
   });
+
+  // ============= REMINDER SYSTEM ROUTES =============
+
+  // Get reminder settings
+  app.get('/api/admin/reminder-settings', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const settings = await storage.getReminderSettings();
+      res.json(settings || {
+        isEnabled: true,
+        reminderDay: 5,
+        reminderTime: "09:00",
+        timezone: "Australia/Sydney",
+        maxReminders: 3,
+        reminderIntervalHours: 24,
+        escalateToAdminAfter: 3
+      });
+    } catch (error) {
+      console.error("Failed to get reminder settings:", error);
+      res.status(500).json({ message: "Failed to get reminder settings" });
+    }
+  });
+
+  // Update reminder settings (principal only)
+  app.post('/api/admin/reminder-settings', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const updatedBy = req.user?.claims?.sub;
+      const settings = await storage.updateReminderSettings(req.body, updatedBy);
+      
+      await storage.createAuditLog({
+        userId: updatedBy,
+        action: 'reminder_settings_updated',
+        details: req.body,
+      });
+      
+      res.json(settings);
+    } catch (error) {
+      console.error("Failed to update reminder settings:", error);
+      res.status(500).json({ message: "Failed to update reminder settings" });
+    }
+  });
+
+  // Get submission reminders
+  app.get('/api/admin/reminders', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const { userId, weekEnding, status } = req.query;
+      const reminders = await storage.getSubmissionReminders({
+        userId: userId as string,
+        weekEnding: weekEnding as string,
+        status: status as string
+      });
+      res.json(reminders);
+    } catch (error) {
+      console.error("Failed to get reminders:", error);
+      res.status(500).json({ message: "Failed to get reminders" });
+    }
+  });
+
+  // Get user's own reminders
+  app.get('/api/timesheets/reminders', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user?.claims?.sub;
+      if (!userId) {
+        return res.status(401).json({ message: "Unauthorized" });
+      }
+      
+      const reminders = await storage.getSubmissionReminders({ userId });
+      
+      // Get timesheets that are missing or overdue
+      const userTimesheets = await storage.getTimesheetsByUser(userId);
+      const today = new Date();
+      const currentWeekEnding = getWeekEnding(today);
+      
+      // Find missing timesheets for recent weeks
+      const missingWeeks = [];
+      for (let i = 0; i < 4; i++) {
+        const weekEnding = new Date(currentWeekEnding);
+        weekEnding.setDate(weekEnding.getDate() - (i * 7));
+        const weekEndingStr = weekEnding.toISOString().split('T')[0];
+        
+        const hasTimesheet = userTimesheets.some(t => 
+          t.weekEnding === weekEndingStr && 
+          (t.status === 'submitted' || t.status === 'approved' || t.status === 'locked')
+        );
+        
+        if (!hasTimesheet) {
+          missingWeeks.push(weekEndingStr);
+        }
+      }
+      
+      // Get rejected timesheets
+      const rejectedTimesheets = userTimesheets.filter(t => t.status === 'rejected');
+      
+      res.json({
+        reminders,
+        missingWeeks,
+        rejectedTimesheets: rejectedTimesheets.map(t => ({
+          id: t.id,
+          weekEnding: t.weekEnding,
+          rejectionReason: t.rejectionReason
+        }))
+      });
+    } catch (error) {
+      console.error("Failed to get user reminders:", error);
+      res.status(500).json({ message: "Failed to get reminders" });
+    }
+  });
+
+  // ============= COMPLIANCE RULES ROUTES =============
+
+  // Get all compliance rules
+  app.get('/api/admin/compliance-rules', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const rules = await storage.getComplianceRules();
+      res.json(rules);
+    } catch (error) {
+      console.error("Failed to get compliance rules:", error);
+      res.status(500).json({ message: "Failed to get compliance rules" });
+    }
+  });
+
+  // Create compliance rule (principal only)
+  app.post('/api/admin/compliance-rules', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const createdBy = req.user?.claims?.sub;
+      const rule = await storage.createComplianceRule({ ...req.body, createdBy });
+      
+      await storage.createAuditLog({
+        userId: createdBy,
+        action: 'compliance_rule_created',
+        details: rule,
+      });
+      
+      res.json(rule);
+    } catch (error) {
+      console.error("Failed to create compliance rule:", error);
+      res.status(500).json({ message: "Failed to create compliance rule" });
+    }
+  });
+
+  // Update compliance rule (principal only)
+  app.patch('/api/admin/compliance-rules/:id', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const userId = req.user?.claims?.sub;
+      const ruleId = req.params.id;
+      
+      const previousRule = await storage.getComplianceRuleById(ruleId);
+      const rule = await storage.updateComplianceRule(ruleId, req.body);
+      
+      await storage.createAuditLog({
+        userId,
+        action: 'compliance_rule_updated',
+        previousValue: previousRule,
+        newValue: rule,
+      });
+      
+      res.json(rule);
+    } catch (error) {
+      console.error("Failed to update compliance rule:", error);
+      res.status(500).json({ message: "Failed to update compliance rule" });
+    }
+  });
+
+  // Delete compliance rule (principal only)
+  app.delete('/api/admin/compliance-rules/:id', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const userId = req.user?.claims?.sub;
+      await storage.deleteComplianceRule(req.params.id);
+      
+      await storage.createAuditLog({
+        userId,
+        action: 'compliance_rule_deleted',
+        details: { ruleId: req.params.id },
+      });
+      
+      res.json({ message: "Compliance rule deleted" });
+    } catch (error) {
+      console.error("Failed to delete compliance rule:", error);
+      res.status(500).json({ message: "Failed to delete compliance rule" });
+    }
+  });
+
+  // Get compliance violations for a timesheet
+  app.get('/api/timesheets/:id/violations', isAuthenticated, async (req: any, res) => {
+    try {
+      const violations = await storage.getComplianceViolations({ timesheetId: req.params.id });
+      res.json(violations);
+    } catch (error) {
+      console.error("Failed to get violations:", error);
+      res.status(500).json({ message: "Failed to get violations" });
+    }
+  });
+
+  // Acknowledge a violation
+  app.post('/api/admin/violations/:id/acknowledge', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const acknowledgedBy = req.user?.claims?.sub;
+      const violation = await storage.acknowledgeComplianceViolation(req.params.id, acknowledgedBy);
+      
+      await storage.createAuditLog({
+        userId: acknowledgedBy,
+        action: 'compliance_violation_acknowledged',
+        details: { violationId: req.params.id },
+      });
+      
+      res.json(violation);
+    } catch (error) {
+      console.error("Failed to acknowledge violation:", error);
+      res.status(500).json({ message: "Failed to acknowledge violation" });
+    }
+  });
+
+  // ============= DECLARATION VERSION ROUTES =============
+
+  // Get active declaration text
+  app.get('/api/declaration', async (req: any, res) => {
+    try {
+      const declaration = await storage.getActiveDeclaration();
+      res.json(declaration || {
+        version: 1,
+        declarationText: "I hereby declare that all information provided in this timesheet is true and accurate to the best of my knowledge. I understand that false or misleading information may result in disciplinary action."
+      });
+    } catch (error) {
+      console.error("Failed to get declaration:", error);
+      res.status(500).json({ message: "Failed to get declaration" });
+    }
+  });
+
+  // Get all declaration versions (admin/principal)
+  app.get('/api/admin/declarations', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const declarations = await storage.getAllDeclarationVersions();
+      res.json(declarations);
+    } catch (error) {
+      console.error("Failed to get declarations:", error);
+      res.status(500).json({ message: "Failed to get declarations" });
+    }
+  });
+
+  // Create new declaration version (principal only)
+  app.post('/api/admin/declarations', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const createdBy = req.user?.claims?.sub;
+      const { declarationText } = req.body;
+      
+      if (!declarationText?.trim()) {
+        return res.status(400).json({ message: "Declaration text is required" });
+      }
+      
+      const declaration = await storage.createDeclarationVersion(declarationText, createdBy);
+      
+      await storage.createAuditLog({
+        userId: createdBy,
+        action: 'declaration_version_created',
+        newValue: declaration,
+      });
+      
+      res.json(declaration);
+    } catch (error) {
+      console.error("Failed to create declaration:", error);
+      res.status(500).json({ message: "Failed to create declaration" });
+    }
+  });
+
+  // ============= AUDIT LOG EXPORT ROUTE =============
+
+  // Export audit logs as CSV
+  app.get('/api/admin/audit-logs/export', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const { userId, startDate, endDate, action } = req.query;
+      const logs = await storage.getAuditLogs({ userId: userId as string, limit: 10000 });
+      
+      // Filter by date and action if provided
+      let filteredLogs = logs;
+      if (startDate) {
+        filteredLogs = filteredLogs.filter(l => new Date(l.createdAt!) >= new Date(startDate as string));
+      }
+      if (endDate) {
+        filteredLogs = filteredLogs.filter(l => new Date(l.createdAt!) <= new Date(endDate as string));
+      }
+      if (action) {
+        filteredLogs = filteredLogs.filter(l => l.action === action);
+      }
+      
+      // Generate CSV
+      let csv = 'ID,Date,User ID,Action,Target User ID,Timesheet ID,Details,IP Address\n';
+      for (const log of filteredLogs) {
+        const date = log.createdAt ? new Date(log.createdAt).toISOString() : '';
+        const details = log.details ? JSON.stringify(log.details).replace(/"/g, '""') : '';
+        csv += `"${log.id}","${date}","${log.userId || ''}","${log.action}","${log.targetUserId || ''}","${log.timesheetId || ''}","${details}","${log.ipAddress || ''}"\n`;
+      }
+      
+      // Log the export action
+      await storage.createAuditLog({
+        userId: req.user?.claims?.sub,
+        action: 'audit_logs_exported',
+        details: { count: filteredLogs.length, startDate, endDate, action },
+      });
+      
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', `attachment; filename="audit-logs-${new Date().toISOString().split('T')[0]}.csv"`);
+      res.send(csv);
+    } catch (error) {
+      console.error("Failed to export audit logs:", error);
+      res.status(500).json({ message: "Failed to export audit logs" });
+    }
+  });
+
+  // Helper function to get week ending date
+  function getWeekEnding(date: Date): Date {
+    const d = new Date(date);
+    const day = d.getDay();
+    const diff = day === 0 ? 0 : 7 - day; // Days until Sunday
+    d.setDate(d.getDate() + diff);
+    return d;
+  }
 
   const httpServer = createServer(app);
   return httpServer;

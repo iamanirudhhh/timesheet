@@ -6,6 +6,11 @@ import {
   auditLogs,
   xeroPayItemMappings,
   xeroExportLogs,
+  submissionReminders,
+  reminderSettings,
+  declarationVersions,
+  complianceRules,
+  complianceViolations,
   type User,
   type UpsertUser,
   type Timesheet,
@@ -20,6 +25,16 @@ import {
   type InsertXeroPayItemMapping,
   type XeroExportLog,
   type InsertXeroExportLog,
+  type SubmissionReminder,
+  type InsertSubmissionReminder,
+  type ReminderSettings,
+  type InsertReminderSettings,
+  type DeclarationVersion,
+  type InsertDeclarationVersion,
+  type ComplianceRule,
+  type InsertComplianceRule,
+  type ComplianceViolation,
+  type InsertComplianceViolation,
   USER_ROLES,
   PERMISSION_KEYS,
 } from "@shared/schema";
@@ -386,6 +401,260 @@ export class DatabaseStorage implements IStorage {
         updatedAt: new Date(),
       })
       .where(eq(timesheets.id, timesheetId));
+  }
+
+  // Reminder operations
+  async getReminderSettings(): Promise<ReminderSettings | undefined> {
+    const [settings] = await db.select().from(reminderSettings).limit(1);
+    return settings;
+  }
+
+  async updateReminderSettings(data: Partial<InsertReminderSettings>, updatedBy: string): Promise<ReminderSettings> {
+    const existing = await this.getReminderSettings();
+    if (existing) {
+      const [updated] = await db
+        .update(reminderSettings)
+        .set({ ...data, updatedBy, updatedAt: new Date() })
+        .where(eq(reminderSettings.id, existing.id))
+        .returning();
+      return updated;
+    } else {
+      const [created] = await db
+        .insert(reminderSettings)
+        .values({ ...data, updatedBy } as any)
+        .returning();
+      return created;
+    }
+  }
+
+  async getSubmissionReminders(options?: { userId?: string; weekEnding?: string; status?: string }): Promise<SubmissionReminder[]> {
+    let query = db.select().from(submissionReminders);
+    const conditions = [];
+    if (options?.userId) conditions.push(eq(submissionReminders.userId, options.userId));
+    if (options?.weekEnding) conditions.push(eq(submissionReminders.weekEnding, options.weekEnding));
+    if (options?.status) conditions.push(eq(submissionReminders.status, options.status));
+    if (conditions.length > 0) {
+      return await query.where(and(...conditions)).orderBy(desc(submissionReminders.createdAt));
+    }
+    return await query.orderBy(desc(submissionReminders.createdAt));
+  }
+
+  async createSubmissionReminder(data: InsertSubmissionReminder): Promise<SubmissionReminder> {
+    const [reminder] = await db.insert(submissionReminders).values(data).returning();
+    return reminder;
+  }
+
+  async updateSubmissionReminder(id: string, data: Partial<InsertSubmissionReminder>): Promise<SubmissionReminder> {
+    const [updated] = await db
+      .update(submissionReminders)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(submissionReminders.id, id))
+      .returning();
+    return updated;
+  }
+
+  async getPendingReminders(): Promise<SubmissionReminder[]> {
+    return await db
+      .select()
+      .from(submissionReminders)
+      .where(
+        and(
+          eq(submissionReminders.status, 'pending'),
+          sql`${submissionReminders.nextReminderScheduledAt} <= NOW()`
+        )
+      );
+  }
+
+  async markReminderSubmitted(userId: string, weekEnding: string): Promise<void> {
+    await db
+      .update(submissionReminders)
+      .set({ status: 'submitted', updatedAt: new Date() })
+      .where(
+        and(
+          eq(submissionReminders.userId, userId),
+          eq(submissionReminders.weekEnding, weekEnding)
+        )
+      );
+  }
+
+  // Declaration version operations
+  async getActiveDeclaration(): Promise<DeclarationVersion | undefined> {
+    const [declaration] = await db
+      .select()
+      .from(declarationVersions)
+      .where(eq(declarationVersions.isActive, true))
+      .orderBy(desc(declarationVersions.version))
+      .limit(1);
+    return declaration;
+  }
+
+  async getAllDeclarationVersions(): Promise<DeclarationVersion[]> {
+    return await db
+      .select()
+      .from(declarationVersions)
+      .orderBy(desc(declarationVersions.version));
+  }
+
+  async createDeclarationVersion(text: string, createdBy: string): Promise<DeclarationVersion> {
+    // Get next version number
+    const [latest] = await db
+      .select({ maxVersion: sql<number>`COALESCE(MAX(version), 0)` })
+      .from(declarationVersions);
+    const nextVersion = (latest?.maxVersion || 0) + 1;
+    
+    // Deactivate all existing versions
+    await db.update(declarationVersions).set({ 
+      isActive: false, 
+      effectiveTo: new Date() 
+    });
+    
+    // Create new version
+    const [declaration] = await db
+      .insert(declarationVersions)
+      .values({
+        version: nextVersion,
+        declarationText: text,
+        isActive: true,
+        createdBy,
+        effectiveFrom: new Date(),
+      })
+      .returning();
+    return declaration;
+  }
+
+  // Compliance rule operations
+  async getComplianceRules(): Promise<ComplianceRule[]> {
+    return await db
+      .select()
+      .from(complianceRules)
+      .where(eq(complianceRules.isActive, true))
+      .orderBy(complianceRules.ruleType);
+  }
+
+  async getComplianceRuleById(id: string): Promise<ComplianceRule | undefined> {
+    const [rule] = await db
+      .select()
+      .from(complianceRules)
+      .where(eq(complianceRules.id, id));
+    return rule;
+  }
+
+  async createComplianceRule(data: InsertComplianceRule): Promise<ComplianceRule> {
+    const [rule] = await db.insert(complianceRules).values(data).returning();
+    return rule;
+  }
+
+  async updateComplianceRule(id: string, data: Partial<InsertComplianceRule>): Promise<ComplianceRule> {
+    const [updated] = await db
+      .update(complianceRules)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(complianceRules.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteComplianceRule(id: string): Promise<void> {
+    await db.update(complianceRules).set({ isActive: false }).where(eq(complianceRules.id, id));
+  }
+
+  // Compliance violation operations
+  async getComplianceViolations(options?: { timesheetId?: string; status?: string }): Promise<ComplianceViolation[]> {
+    let query = db.select().from(complianceViolations);
+    const conditions = [];
+    if (options?.timesheetId) conditions.push(eq(complianceViolations.timesheetId, options.timesheetId));
+    if (options?.status) conditions.push(eq(complianceViolations.status, options.status));
+    if (conditions.length > 0) {
+      return await query.where(and(...conditions)).orderBy(desc(complianceViolations.createdAt));
+    }
+    return await query.orderBy(desc(complianceViolations.createdAt));
+  }
+
+  async createComplianceViolation(data: InsertComplianceViolation): Promise<ComplianceViolation> {
+    const [violation] = await db.insert(complianceViolations).values(data).returning();
+    return violation;
+  }
+
+  async acknowledgeComplianceViolation(id: string, acknowledgedBy: string): Promise<ComplianceViolation> {
+    const [updated] = await db
+      .update(complianceViolations)
+      .set({ 
+        status: 'acknowledged', 
+        acknowledgedBy,
+        acknowledgedAt: new Date()
+      })
+      .where(eq(complianceViolations.id, id))
+      .returning();
+    return updated;
+  }
+
+  async checkTimesheetCompliance(timesheet: Timesheet): Promise<ComplianceViolation[]> {
+    const rules = await this.getComplianceRules();
+    const violations: ComplianceViolation[] = [];
+    
+    const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
+    
+    for (const rule of rules) {
+      const threshold = parseFloat(rule.threshold?.toString() || '0');
+      
+      if (rule.ruleType === 'shift_length' || rule.ruleType === 'long_shift_no_break') {
+        // Check each day for long shifts
+        for (const day of days) {
+          const entry = timesheet[day] as any;
+          if (entry?.hours && entry.hours > threshold) {
+            const violation = await this.createComplianceViolation({
+              timesheetId: timesheet.id,
+              ruleId: rule.id,
+              dayOfWeek: day,
+              violationDetails: {
+                actualValue: entry.hours,
+                threshold,
+                message: `Shift of ${entry.hours} hours exceeds ${threshold} hour threshold`
+              }
+            });
+            violations.push(violation);
+          }
+        }
+      }
+      
+      if (rule.ruleType === 'overtime_daily') {
+        // Check each day for daily overtime
+        for (const day of days) {
+          const entry = timesheet[day] as any;
+          if (entry?.hours && entry.hours > threshold) {
+            const violation = await this.createComplianceViolation({
+              timesheetId: timesheet.id,
+              ruleId: rule.id,
+              dayOfWeek: day,
+              violationDetails: {
+                actualValue: entry.hours,
+                threshold,
+                message: `Daily hours ${entry.hours} exceeds ${threshold} hour threshold`
+              }
+            });
+            violations.push(violation);
+          }
+        }
+      }
+      
+      if (rule.ruleType === 'overtime_weekly') {
+        // Check total weekly hours
+        const totalHours = parseFloat(timesheet.totalHours?.toString() || '0');
+        if (totalHours > threshold) {
+          const violation = await this.createComplianceViolation({
+            timesheetId: timesheet.id,
+            ruleId: rule.id,
+            violationDetails: {
+              actualValue: totalHours,
+              threshold,
+              message: `Weekly hours ${totalHours} exceeds ${threshold} hour threshold`
+            }
+          });
+          violations.push(violation);
+        }
+      }
+    }
+    
+    return violations;
   }
 }
 
