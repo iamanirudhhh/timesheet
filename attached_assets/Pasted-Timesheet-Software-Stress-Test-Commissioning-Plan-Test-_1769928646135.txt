@@ -1,0 +1,373 @@
+Timesheet Software Stress Test & Commissioning Plan
+Test Rules (how to run it properly)
+
+Run every test with 3 roles: User, Admin, Principal Admin
+
+Record results in a Test Log (Pass/Fail + screenshots)
+
+Run each scenario:
+
+On Desktop: Windows + Mac (Chrome/Edge/Safari)
+
+On Mobile: iPhone (Safari) + Android (Chrome)
+
+Run core tests under:
+
+Good internet
+
+Poor internet (phone hotspot)
+
+Offline mode (if enabled)
+
+For every “PASS”, confirm:
+
+Audit log entry exists
+
+Timestamps are correct (Sydney time)
+
+Permissions were enforced
+
+1) Authentication & Access Control Stress Tests
+Login / Session
+
+☐ Wrong password lockout (rate limiting)
+
+☐ Password reset flow (email token expiry)
+
+☐ Session timeout after inactivity
+
+☐ “Log out all devices” (Principal Admin)
+
+☐ Concurrent logins on 2 devices (same user) behaves correctly
+
+☐ Role-based route blocking (user cannot open admin URLs)
+
+Account Freeze / Disable
+
+☐ Freeze user while logged in → user is forced out
+
+☐ Disabled user cannot submit or edit timesheet
+
+☐ Re-enable restores access without data loss
+
+☐ Freeze prevents reminder spam (configurable)
+
+2) Permission Engine Test Pack (Most Important)
+
+Create 10 test roles with different permission sets, then verify:
+
+☐ Each permission toggles the UI correctly (buttons hidden)
+
+☐ AND blocks backend actions (API rejects forbidden requests)
+
+☐ Principal Admin can assign/revoke permissions live
+
+☐ Permission changes are audit-logged:
+
+Who changed what
+
+When
+
+Before/after values
+
+Edge tests:
+
+☐ User tries to “submit” using a direct API call without permission → blocked
+
+☐ Admin without “edit approved timesheet” tries anyway → blocked
+
+3) Timesheet Creation & Submission Load Tests
+Core Entry
+
+☐ Create timesheet for current week
+
+☐ Create timesheet back-dated (rules applied)
+
+☐ Break time rules enforced (0 break flags, long shift flags)
+
+☐ Overtime rules enforced (if you have thresholds)
+
+Submission Locking
+
+☐ Submitted timesheet becomes read-only for user
+
+☐ Submitted timesheet appears instantly in Admin queue
+
+☐ Submission captures:
+
+Timestamp
+
+Device/browser
+
+IP address (where possible)
+
+Declaration text version
+
+High Volume Stress
+
+☐ 200 users submit within 10 minutes (simulate)
+
+☐ Admin dashboard queue loads quickly
+
+☐ No duplicate submissions created
+
+☐ No missing entries
+
+4) Edit & Legal Approval Chain Tests (Critical for disputes)
+Admin edit requiring employee approval
+
+☐ Admin edits submitted timesheet → status becomes “Edited – Pending Employee Approval”
+
+☐ Employee receives notification
+
+☐ Employee can compare:
+
+Original vs edited (diff view)
+
+☐ Employee approves → becomes “Edited Approved”
+
+☐ Audit log records:
+
+Original values
+
+Edited values
+
+Admin editor identity
+
+Employee approver identity
+
+Timestamps for both actions
+
+Rejection path
+
+☐ Employee rejects edit → timesheet returns to Admin with reason
+
+☐ Admin cannot approve until resolved
+
+Principal Admin override
+
+☐ Principal Admin can force edit approval (if allowed) and must enter reason
+
+☐ Override action is heavily logged & flagged
+
+5) Admin Approval Queue & Filing Tests
+Queue movement
+
+☐ Submitted → Pending Admin
+
+☐ Approved → Payroll Ready
+
+☐ Rejected → Returned to user with notes
+
+☐ Approved timesheet is locked and stored correctly
+
+Filing rules
+
+☐ Every submitted + approved timesheet is filed in:
+
+User > Year > Month > Week
+
+☐ Timesheets cannot be “lost” if employee is disabled later
+
+☐ Admin can download/copy folder structure exports
+
+6) Reminder Engine Stress Tests
+Scheduling correctness
+
+☐ Admin sets reminder day/time (Sydney timezone)
+
+☐ Reminder sends at exact time
+
+☐ Stops immediately when user submits
+
+☐ Resumes next pay period
+
+Frequency tests
+
+☐ “Send 3 reminders” stops after 3
+
+☐ “Every X hours until submitted” stops correctly
+
+☐ Escalation triggers to Admin after X reminders
+
+Spam control
+
+☐ No duplicate reminders from system restarts
+
+☐ No reminder loops due to delayed job scheduler
+
+☐ Reminder sending is idempotent (one reminder per window)
+
+7) Export & Email Distribution Tests (Xero/Payroll Readiness)
+Export gatekeeping
+
+Export must fail if:
+
+☐ Timesheet not Admin-approved
+
+☐ Timesheet edited but not employee-approved
+
+☐ User not linked to Xero Employee ID
+
+☐ Pay items not mapped
+
+Export output correctness
+
+☐ Export includes correct pay period
+
+☐ Ordinary + OT + leave totals match UI totals
+
+☐ Combined PDF includes:
+
+Employee name
+
+Week ending
+
+Signatures/approvals
+
+Audit reference ID
+
+☐ Export log created:
+
+Who exported
+
+When
+
+What records
+
+Email tests
+
+☐ Sends to configured recipients
+
+☐ Fails gracefully if email bounces (logs it)
+
+☐ Duplicate prevention (same export not emailed twice)
+
+8) Reporting & Totals Integrity Tests (Owner Visibility)
+
+For each employee, verify totals match:
+
+☐ Monthly hours
+
+☐ Year-to-date hours
+
+☐ Employment-to-date hours
+
+☐ Annual leave used
+
+☐ Sick leave used
+
+☐ Overtime totals
+
+☐ Early departures count/hours
+
+Stress scenarios:
+
+☐ Employee changes from casual → FT mid-year
+
+☐ Employee changes rate category
+
+☐ Backdated corrections (with approvals) update totals properly
+
+9) Audit Log & Legal Defensibility Tests
+
+Audit log must record for every action:
+
+☐ Create timesheet
+
+☐ Edit timesheet
+
+☐ Submit timesheet
+
+☐ Admin approve/reject
+
+☐ Employee approve/reject edit
+
+☐ Export action
+
+☐ Permission change
+
+☐ Account disable/enable
+
+Audit log must be:
+
+☐ Non-editable
+
+☐ Searchable by employee/date/action
+
+☐ Exportable to PDF/CSV for disputes
+
+10) Security & Abuse Testing
+
+☐ Brute-force login protection
+
+☐ CSRF protection (web)
+
+☐ SQL injection attempts blocked
+
+☐ File upload (if any) virus scan + type restrictions
+
+☐ Users cannot access other users’ timesheets by URL guessing
+
+☐ Admin actions require re-auth for sensitive operations (optional)
+
+11) Performance / Reliability Tests
+
+☐ Admin dashboard loads with 5,000+ timesheets in database
+
+☐ Search/filter remains responsive
+
+☐ Export PDF for 200 users completes without timeout
+
+☐ System recovers after restart without corrupting reminder schedules
+
+☐ Database backup + restore test (data integrity verified)
+
+12) Commissioning “Go-Live” Checklist (Sign-Off)
+Pre-Go-Live
+
+☐ All permissions reviewed
+
+☐ All pay items mapped to Xero
+
+☐ Email recipients verified
+
+☐ Reminder schedule confirmed
+
+☐ Templates locked (declaration text versioned)
+
+Go-Live Week 1
+
+☐ Run parallel payroll (compare results vs your current method)
+
+☐ Validate 10 random employees end-to-end
+
+☐ Export to Xero/import tests pass
+
+☐ Confirm leave balances sync correctly
+
+Go-Live Sign-Off
+
+☐ Principal Admin signs off:
+
+Audit logs
+
+Export logs
+
+Approval chain
+
+Filing structure
+
+Backup/restore
+
+Bonus: “Red Flag” Stress Scenarios (must pass)
+
+☐ Admin edits an approved timesheet → system forces re-approval chain
+
+☐ Employee disputes an edit → you can print full audit history in 2 clicks
+
+☐ Employee submits at 11:59pm Sunday → correct pay period captured
+
+☐ Reminder triggers during DST change → still correct Sydney time
+
+☐ Employee terminated → history remains accessible to Admin only
