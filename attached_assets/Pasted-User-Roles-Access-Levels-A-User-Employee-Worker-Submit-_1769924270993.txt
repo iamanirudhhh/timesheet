@@ -1,0 +1,348 @@
+User Roles (Access Levels)
+A. User (Employee / Worker)
+
+Submit timesheets
+
+View own timesheet history
+
+Approve edits made by management
+
+Receive automated reminders
+
+View leave balances (if permitted)
+
+B. Administrator (Office / Payroll / Manager)
+
+Review submitted timesheets
+
+Request corrections
+
+Approve weekly timesheets
+
+Export approved timesheets
+
+Manage reminders (within limits)
+
+View workforce summaries (limited)
+
+C. Principal Administrator (Company Owner / Director)
+
+Full system control
+
+Permission management
+
+User/account control
+
+Edit, override, freeze, audit
+
+Full reporting & compliance visibility
+
+2️⃣ Permission List (Selectable by Principal Administrator)
+
+The Principal Administrator can assign these permissions individually to Admins or Users.
+
+🔐 Account & Access Permissions
+
+Create user accounts
+
+Disable / freeze user accounts
+
+Reset passwords
+
+Force logout active sessions
+
+Change user roles
+
+Set employment start/end dates
+
+🕒 Timesheet Permissions
+
+Submit timesheets
+
+Edit own timesheets (before submission)
+
+Edit submitted timesheets
+
+Edit approved timesheets (with re-approval)
+
+Approve timesheets
+
+Reject timesheets
+
+Lock timesheets after approval
+
+✍️ Legal / Approval Permissions
+
+Require user electronic approval for edits
+
+Bypass user approval (principal admin only)
+
+View audit logs
+
+Export audit logs
+
+📤 Export & Distribution
+
+Export individual timesheets
+
+Export combined weekly PDF
+
+Email timesheets automatically
+
+Set email recipients
+
+Download payroll-ready files (CSV / PDF)
+
+⏰ Automation & Reminders
+
+Set reminder days/times
+
+Set reminder frequency
+
+Pause reminders
+
+Escalate overdue reminders
+
+Enable SMS reminders (future option)
+
+📊 Reporting & Oversight
+
+View leave balances
+
+View overtime totals
+
+View attendance summaries
+
+View productivity trends
+
+View compliance flags
+
+3️⃣ Core Timesheet Workflow (Critical)
+Step 1 – Timesheet Entry
+
+User enters:
+
+Date
+
+Start time / finish time
+
+Breaks
+
+Ordinary hours
+
+Overtime
+
+Job/site
+
+Notes (optional)
+
+User signs electronically:
+
+“I declare this timesheet is true and correct.”
+
+Step 2 – Submission
+
+On submission:
+
+Timesheet is locked
+
+Timestamp recorded
+
+IP/device logged
+
+Moves to “Pending Admin Approval” queue
+
+Step 3 – Administration Review
+
+Admin can:
+
+Approve
+
+Reject (with reason)
+
+Edit (requires user approval)
+
+Step 4 – Edit Approval (Legal Protection)
+
+If Admin edits:
+
+User receives notification
+
+User must:
+
+Review changes
+
+Electronically approve
+
+Approval timestamp logged
+
+Original version retained
+
+Step 5 – Final Approval
+
+Timesheet marked Approved
+
+Locked from further edits (unless principal admin unlocks)
+
+Filed automatically
+
+4️⃣ Legal Protections & Audit Controls (Very Important)
+
+Every timesheet stores:
+
+User name
+
+Employment status at submission
+
+Date & time submitted
+
+Device & IP address
+
+Original entry
+
+Edit history (who, what, when)
+
+User approval of edits
+
+Admin approval timestamp
+
+Export history (who exported & when)
+
+⚠️ Nothing is deleted — only archived.
+
+This protects you against:
+
+Fair Work disputes
+
+Wage underpayment claims
+
+Alteration allegations
+
+Back-dated changes
+
+5️⃣ Automation & Reminder System
+Reminder Rules (Admin-Set Only)
+
+Day of week (e.g. Friday)
+
+Time (e.g. 4:30pm)
+
+Frequency (daily, every 12 hrs, etc.)
+
+Stop reminders once submitted
+
+Escalate to Admin after X reminders
+
+Reminder Types
+
+Email (mandatory)
+
+App notification
+
+SMS (future add-on)
+
+6️⃣ Dashboards & Filing System
+User Dashboard
+
+“Submit Timesheet” button
+
+Status:
+
+Not submitted
+
+Pending approval
+
+Approved
+
+Timesheet history
+
+Leave balances (if permitted)
+
+Notifications
+
+Admin Dashboard
+
+Pending approvals
+
+Overdue submissions
+
+Weekly summary
+
+Export button
+
+User compliance flags
+
+Principal Admin Dashboard
+
+Workforce overview
+
+Compliance risks
+
+Cost summaries
+
+Leave liabilities
+
+Audit log access
+
+System health
+
+7️⃣ Filing, Records & Tracking (Owner Protection)
+
+Each user has a digital employment file:
+
+Automatically organised by:
+
+Year
+
+Month
+
+Week
+
+Tracks (Admin/Principal only):
+
+Total hours worked
+
+Ordinary hours
+
+Overtime
+
+Annual leave used
+
+Sick / carers leave
+
+Workers compensation leave
+
+Injury leave
+
+Early departures
+
+Attendance patterns
+
+Employment lifetime totals
+
+Exportable at any time.
+
+8️⃣ Build To-Do List (Developer Checklist)
+Phase 1 – Core
+
+☐ User authentication & roles
+☐ Permission engine
+☐ Timesheet entry & submission
+☐ Admin approval workflow
+☐ Edit approval system
+☐ Audit logging
+
+Phase 2 – Automation & Filing
+
+☐ Reminder scheduler
+☐ Filing structure (year/month/week)
+☐ User employment files
+☐ Export engine (PDF + CSV)
+☐ Email distribution
+
+Phase 3 – Reporting & Protection
+
+☐ Leave & overtime tracking
+☐ Workforce summaries
+☐ Compliance flags
+☐ Principal admin override tools
