@@ -2049,7 +2049,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post('/api/admin/compliance-rules', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
     try {
       const createdBy = req.user?.claims?.sub;
-      const rule = await storage.createComplianceRule({ ...req.body, createdBy });
+      const { name, ruleType, threshold, description } = req.body;
+      
+      // Map frontend field names to database field names
+      const ruleData = {
+        ruleName: name,
+        ruleType,
+        threshold: String(threshold),
+        ruleDescription: description || null,
+        createdBy,
+      };
+      
+      const rule = await storage.createComplianceRule(ruleData);
       
       await storage.createAuditLog({
         userId: createdBy,
@@ -2069,9 +2080,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const userId = req.user?.claims?.sub;
       const ruleId = req.params.id;
+      const { name, ruleType, threshold, description, isActive } = req.body;
+      
+      // Map frontend field names to database field names
+      const updateData: any = {};
+      if (name !== undefined) updateData.ruleName = name;
+      if (ruleType !== undefined) updateData.ruleType = ruleType;
+      if (threshold !== undefined) updateData.threshold = String(threshold);
+      if (description !== undefined) updateData.ruleDescription = description;
+      if (isActive !== undefined) updateData.isActive = isActive;
       
       const previousRule = await storage.getComplianceRuleById(ruleId);
-      const rule = await storage.updateComplianceRule(ruleId, req.body);
+      const rule = await storage.updateComplianceRule(ruleId, updateData);
       
       await storage.createAuditLog({
         userId,

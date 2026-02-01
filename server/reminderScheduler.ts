@@ -42,8 +42,18 @@ class ReminderScheduler {
       return;
     }
 
+    // Validate daysBefore/dayOfWeek alignment
+    // dayOfWeek: 0=Sunday, 5=Friday, 6=Saturday
+    // For optimal results, dayOfWeek should be (7 - daysBefore) % 7
+    const expectedDayOfWeek = (7 - settings.daysBefore) % 7;
+    if (settings.daysBefore > 0 && settings.dayOfWeek !== expectedDayOfWeek) {
+      console.warn(`[ReminderScheduler] Warning: daysBefore=${settings.daysBefore} but dayOfWeek=${settings.dayOfWeek}. ` +
+        `For optimal alignment, dayOfWeek should be ${expectedDayOfWeek} (${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][expectedDayOfWeek]}). ` +
+        `Reminders may target a different week than expected.`);
+    }
+
     const cronExpression = this.buildCronExpression(settings);
-    console.log(`[ReminderScheduler] Starting with cron: ${cronExpression}`);
+    console.log(`[ReminderScheduler] Starting with cron: ${cronExpression} (daysBefore: ${settings.daysBefore}, dayOfWeek: ${settings.dayOfWeek})`);
 
     this.cronJob = cron.schedule(cronExpression, async () => {
       await this.runReminderJob();
@@ -134,7 +144,9 @@ class ReminderScheduler {
     const reminders: UserReminder[] = [];
 
     try {
-      const weekEnding = this.getCurrentWeekEnding();
+      // Calculate which week ending we should remind about using daysBefore setting
+      const weekEnding = this.getTargetWeekEnding(settings.daysBefore);
+      console.log(`[ReminderScheduler] Checking timesheets for week ending: ${weekEnding} (daysBefore: ${settings.daysBefore})`);
       const users = await storage.getAllActiveUsers();
 
       for (const user of users) {
@@ -179,9 +191,41 @@ class ReminderScheduler {
   }
 
   private getCurrentWeekEnding(): string {
+    return this.getTargetWeekEnding(0);
+  }
+
+  /**
+   * Calculate the target week ending date based on daysBefore setting.
+   * 
+   * Business logic:
+   * - daysBefore indicates how many days before week end to remind
+   * - If we're within daysBefore days of a Sunday, remind about that week
+   * - If we're past Sunday (e.g., Monday), remind about the PREVIOUS week's timesheets
+   *   (since employees may have missed submitting for last week)
+   * 
+   * Examples:
+   * - daysBefore=2, today is Friday: remind about upcoming Sunday (2 days away)
+   * - daysBefore=2, today is Monday: remind about LAST Sunday (yesterday's week)
+   * - daysBefore=0, today is Sunday: remind about today's week ending
+   */
+  private getTargetWeekEnding(daysBefore: number): string {
     const now = new Date();
-    const dayOfWeek = now.getDay();
-    const daysUntilSunday = (7 - dayOfWeek) % 7;
+    const dayOfWeek = now.getDay(); // 0 = Sunday, 6 = Saturday
+    
+    // Calculate days until next Sunday
+    const daysUntilSunday = dayOfWeek === 0 ? 0 : (7 - dayOfWeek);
+    
+    // If we're more than daysBefore days from Sunday, we should remind about last week
+    // This handles the case where scheduler runs early in the week
+    if (daysUntilSunday > daysBefore && daysBefore > 0) {
+      // Remind about LAST week's timesheets (may be overdue)
+      const lastSunday = new Date(now);
+      lastSunday.setDate(now.getDate() - dayOfWeek);
+      console.log(`[ReminderScheduler] Today is ${daysUntilSunday} days from Sunday, but daysBefore=${daysBefore}. Targeting last Sunday.`);
+      return lastSunday.toISOString().split('T')[0];
+    }
+    
+    // Otherwise, remind about the upcoming (or current) week ending
     const weekEnding = new Date(now);
     weekEnding.setDate(now.getDate() + daysUntilSunday);
     return weekEnding.toISOString().split('T')[0];

@@ -6,16 +6,21 @@ import { setupVite, serveStatic, log } from "./vite";
 
 const app = express();
 
-// Security headers with helmet
+// Security headers with helmet - stricter in production
+const isDevelopment = process.env.NODE_ENV !== 'production';
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+      scriptSrc: isDevelopment 
+        ? ["'self'", "'unsafe-inline'", "'unsafe-eval'"] // Dev needs these for Vite HMR
+        : ["'self'"], // Production: strict CSP
       styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
       fontSrc: ["'self'", "https://fonts.gstatic.com"],
       imgSrc: ["'self'", "data:", "https:", "blob:"],
-      connectSrc: ["'self'", "https://replit.com", "wss:", "ws:"],
+      connectSrc: isDevelopment
+        ? ["'self'", "https://replit.com", "wss:", "ws:"] // Dev needs WebSocket
+        : ["'self'", "https://replit.com"], // Production: no WS
       frameSrc: ["'self'", "https://replit.com"],
     },
   },
@@ -59,7 +64,42 @@ app.use("/api/principal", adminActionLimiter);
 app.use("/api/admin/users/:id/role", adminActionLimiter);
 app.use("/api/admin/users/:id/permissions", adminActionLimiter);
 
+// Rate limiter for timesheet mutations - 30 per hour (covers draft saves and submissions)
+const timesheetMutationLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 30,
+  message: { message: "Too many timesheet submissions, please try again later." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use("/api/timesheets/draft", timesheetMutationLimiter);
+app.use("/api/timesheets/submit", timesheetMutationLimiter);
+
+// Rate limiter for admin approvals/rejections - 50 per hour
+const adminApprovalLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 50,
+  message: { message: "Too many approval actions, please try again later." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use("/api/admin/timesheets/:id/approve", adminApprovalLimiter);
+app.use("/api/admin/timesheets/:id/reject", adminApprovalLimiter);
+app.use("/api/admin/timesheets/:id/edit", adminApprovalLimiter);
+
 // CSRF protection - validate Origin header for mutating requests
+const ALLOWED_ORIGINS = [
+  'replit.com',
+  '.replit.dev',
+  '.repl.co',
+  '.replit.app', // Production Replit apps
+];
+
+// Add custom production domains from environment if configured
+if (process.env.ALLOWED_ORIGINS) {
+  ALLOWED_ORIGINS.push(...process.env.ALLOWED_ORIGINS.split(','));
+}
+
 app.use((req: Request, res: Response, next: NextFunction) => {
   // Skip for safe methods
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
@@ -81,11 +121,20 @@ app.use((req: Request, res: Response, next: NextFunction) => {
       const hostParts = host.split(':');
       const hostName = hostParts[0];
       
-      // Allow requests from same host or from Replit domains
-      if (originUrl.hostname === hostName || 
-          originUrl.hostname.endsWith('.replit.dev') ||
-          originUrl.hostname.endsWith('.repl.co') ||
-          originUrl.hostname === 'replit.com') {
+      // Check if origin matches host (same-origin)
+      if (originUrl.hostname === hostName) {
+        return next();
+      }
+      
+      // Check if origin is in allowed list
+      const isAllowed = ALLOWED_ORIGINS.some(allowed => {
+        if (allowed.startsWith('.')) {
+          return originUrl.hostname.endsWith(allowed);
+        }
+        return originUrl.hostname === allowed;
+      });
+      
+      if (isAllowed) {
         return next();
       }
     } catch (e) {
@@ -93,12 +142,13 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     }
   }
   
-  // For requests without Origin (same-origin requests), allow them
+  // For requests without Origin (same-origin browser requests), allow them
+  // Note: This is safe for browser requests but APIs should require Origin
   if (!origin) {
     return next();
   }
   
-  log(`CSRF blocked: Origin ${origin} does not match host ${host}`);
+  log(`CSRF blocked: Origin ${origin} does not match allowed origins`);
   return res.status(403).json({ message: "CSRF validation failed" });
 });
 
