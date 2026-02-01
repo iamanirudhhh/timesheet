@@ -4,6 +4,8 @@ import {
   settings,
   permissions,
   auditLogs,
+  xeroPayItemMappings,
+  xeroExportLogs,
   type User,
   type UpsertUser,
   type Timesheet,
@@ -14,6 +16,10 @@ import {
   type InsertPermission,
   type AuditLog,
   type InsertAuditLog,
+  type XeroPayItemMapping,
+  type InsertXeroPayItemMapping,
+  type XeroExportLog,
+  type InsertXeroExportLog,
   USER_ROLES,
   PERMISSION_KEYS,
 } from "@shared/schema";
@@ -251,6 +257,135 @@ export class DatabaseStorage implements IStorage {
       })
       .returning();
     return setting;
+  }
+
+  // Xero integration operations
+  async updateUserXeroLink(userId: string, data: {
+    xeroEmployeeId: string | null;
+    employmentType?: string;
+    payCategory?: string;
+    xeroLinkedBy: string | null;
+    xeroLinkedAt: Date | null;
+  }): Promise<User> {
+    const [user] = await db
+      .update(users)
+      .set({
+        xeroEmployeeId: data.xeroEmployeeId,
+        employmentType: data.employmentType,
+        payCategory: data.payCategory,
+        xeroLinkedBy: data.xeroLinkedBy,
+        xeroLinkedAt: data.xeroLinkedAt,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId))
+      .returning();
+    return user;
+  }
+
+  async getXeroPayItemMappings(): Promise<XeroPayItemMapping[]> {
+    return await db.select().from(xeroPayItemMappings).orderBy(xeroPayItemMappings.timesheetCategory);
+  }
+
+  async upsertXeroPayItemMapping(data: {
+    timesheetCategory: string;
+    xeroEarningsRateId?: string;
+    xeroEarningsRateName?: string;
+    createdBy: string;
+  }): Promise<XeroPayItemMapping> {
+    const [mapping] = await db
+      .insert(xeroPayItemMappings)
+      .values({
+        timesheetCategory: data.timesheetCategory,
+        xeroEarningsRateId: data.xeroEarningsRateId,
+        xeroEarningsRateName: data.xeroEarningsRateName,
+        createdBy: data.createdBy,
+      })
+      .onConflictDoUpdate({
+        target: xeroPayItemMappings.timesheetCategory,
+        set: {
+          xeroEarningsRateId: data.xeroEarningsRateId,
+          xeroEarningsRateName: data.xeroEarningsRateName,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    return mapping;
+  }
+
+  async getApprovedTimesheetsForPayroll(weekEnding?: string): Promise<Timesheet[]> {
+    let query = db
+      .select()
+      .from(timesheets)
+      .where(eq(timesheets.status, 'approved'))
+      .orderBy(desc(timesheets.weekEnding));
+    
+    if (weekEnding) {
+      query = db
+        .select()
+        .from(timesheets)
+        .where(and(
+          eq(timesheets.status, 'approved'),
+          eq(timesheets.weekEnding, weekEnding)
+        ))
+        .orderBy(timesheets.employeeName) as any;
+    }
+    
+    return await query;
+  }
+
+  async createXeroExportLog(data: {
+    exportType: string;
+    exportFormat: string;
+    payPeriodStart: string;
+    payPeriodEnd: string;
+    timesheetIds: string[];
+    employeeIds: string[];
+    totalOrdinaryHours?: string;
+    totalOvertimeHours?: string;
+    totalLeaveHours?: string;
+    exportedBy: string;
+    ipAddress?: string;
+    userAgent?: string;
+  }): Promise<XeroExportLog> {
+    const [exportLog] = await db
+      .insert(xeroExportLogs)
+      .values({
+        exportType: data.exportType,
+        exportFormat: data.exportFormat,
+        payPeriodStart: data.payPeriodStart,
+        payPeriodEnd: data.payPeriodEnd,
+        timesheetIds: data.timesheetIds,
+        employeeIds: data.employeeIds,
+        totalOrdinaryHours: data.totalOrdinaryHours,
+        totalOvertimeHours: data.totalOvertimeHours,
+        totalLeaveHours: data.totalLeaveHours,
+        exportedBy: data.exportedBy,
+        ipAddress: data.ipAddress,
+        userAgent: data.userAgent,
+      })
+      .returning();
+    return exportLog;
+  }
+
+  async getXeroExportLogs(limit: number = 50): Promise<XeroExportLog[]> {
+    return await db
+      .select()
+      .from(xeroExportLogs)
+      .orderBy(desc(xeroExportLogs.exportedAt))
+      .limit(limit);
+  }
+
+  async markTimesheetExported(timesheetId: string, exportedBy: string, exportId: string): Promise<void> {
+    await db
+      .update(timesheets)
+      .set({
+        payrollExportedAt: new Date(),
+        payrollExportedBy: exportedBy,
+        payrollExportId: exportId,
+        payrollStatus: 'exported',
+        updatedAt: new Date(),
+      })
+      .where(eq(timesheets.id, timesheetId));
   }
 }
 

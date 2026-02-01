@@ -1,0 +1,250 @@
+Below is a direct, practical mapping of your Timesheet Software → Xero Payroll, written so a developer can implement it without interpretation and so you (as owner) get legal + payroll protection.
+
+🎯 Target System
+
+Xero Payroll (AU)
+(Supports STP Phase 2, Fair Work compliance, leave accruals, audit trails)
+
+1️⃣ User & Employee Mapping (Foundation)
+Timesheet Software → Xero
+
+Each user account must be linked to one Xero Employee ID.
+
+Required fields
+
+Employee full legal name
+
+Email (must match or be linked)
+
+Employment type (FT / PT / Casual / Apprentice)
+
+Pay category (award / custom)
+
+Xero Employee ID (stored + locked)
+
+🔒 Protection:
+Once linked, only Principal Administrator can change the Xero Employee ID.
+
+2️⃣ Pay Item Mapping (Critical)
+
+Every time entry must map to a specific Xero Earnings Rate.
+
+Timesheet Field	Xero Payroll Field
+Ordinary Hours	Ordinary Time Earnings
+Overtime 1.5x	Overtime Earnings
+Overtime 2.0x	Overtime Earnings
+Saturday	Custom Earnings Rate
+Sunday	Custom Earnings Rate
+Public Holiday	Public Holiday Earnings
+Allowance (site/tool/travel)	Allowance
+Leave (Annual)	Annual Leave
+Leave (Sick/Carer’s)	Personal/Carer’s Leave
+Workers Comp	Workers Compensation Leave
+Injury Leave	Unpaid / Custom Leave
+
+⚠️ Rule:
+If a pay item does not map cleanly → export is blocked.
+
+3️⃣ Timesheet Submission → Payroll Workflow
+Step 1 – Employee Submits Timesheet
+
+Captured & stored:
+
+Date range
+
+Hours by category
+
+Declaration + electronic signature
+
+Timestamp, IP, device
+
+➡ Status: Submitted – Pending Admin
+
+Step 2 – Admin Review
+
+Admin can:
+
+Approve
+
+Reject
+
+Edit (requires employee approval)
+
+If edited:
+
+Original preserved
+
+Employee must electronically approve changes
+
+Approval logged
+
+➡ Status: Approved – Payroll Ready
+
+Step 3 – Payroll Export Lock
+
+Once approved:
+
+Timesheet is locked
+
+Cannot be edited unless:
+
+Principal Admin unlocks
+
+Re-approval required
+
+4️⃣ Xero Export Logic (Very Important)
+Export Trigger
+
+Admin clicks:
+“Export Approved Timesheets to Xero”
+
+Export Modes
+
+✅ Per employee
+
+✅ Combined payroll period
+
+✅ CSV (Xero-compatible)
+
+✅ Direct API sync (future-ready)
+
+CSV / API Data Sent to Xero
+
+For each employee:
+
+Pay period start/end
+
+Ordinary hours
+
+Overtime breakdown
+
+Allowances
+
+Leave taken
+
+Notes (optional)
+
+Timesheet reference ID
+
+🔒 Protection
+
+Export ID recorded
+
+Export date/time logged
+
+Exporting admin logged
+
+Re-export requires confirmation
+
+5️⃣ Leave Balances & Accrual Sync
+Direction of Truth
+
+Xero = source of truth for leave balances
+
+Timesheet software:
+
+Pulls balances nightly
+
+Displays read-only to users
+
+Flags insufficient leave
+
+If leave exceeds balance:
+
+Timesheet flagged
+
+Admin override required
+
+Reason logged
+
+6️⃣ Compliance & Fair Work Protection
+
+Each exported timesheet stores:
+
+Employee declaration
+
+Admin approval
+
+Edit approvals
+
+Export confirmation
+
+Xero Pay Run ID (when available)
+
+This protects you against:
+
+Underpayment claims
+
+Backdated edits
+
+“I didn’t approve that” disputes
+
+Fair Work audits
+
+STP Phase 2 checks
+
+7️⃣ Payroll Admin Dashboard (Xero-Linked)
+
+Admin can see:
+
+✅ Ready for payroll
+
+❌ Missing submissions
+
+⚠️ Leave issues
+
+⚠️ Unmapped pay items
+
+⚠️ Edited but not approved
+
+Principal Admin can see:
+
+Total payroll cost preview
+
+Overtime exposure
+
+Leave liability snapshot
+
+Compliance risk flags
+
+8️⃣ Failure Safeguards (Non-Negotiable)
+
+Export is blocked if:
+
+Timesheet not approved
+
+Edit not approved by employee
+
+Pay item not mapped
+
+Employee not linked to Xero
+
+Payroll period already closed
+
+9️⃣ What This Enables Later (Future-Proof)
+
+Once mapped, you can add:
+
+Auto payroll drafts in Xero
+
+STP submission checks
+
+Award interpretation
+
+Cost codes per job
+
+PipeLogic job costing integration
+
+✅ Bottom Line (Owner Perspective)
+
+This setup ensures:
+
+You cannot accidentally underpay
+
+No illegal edits
+
+Every change is traceable
+
+Payroll is fast and defensible
+
+Xero stays clean

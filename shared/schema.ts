@@ -47,6 +47,11 @@ export const users = pgTable("users", {
   employmentStartDate: date("employment_start_date"),
   employmentEndDate: date("employment_end_date"),
   isActive: boolean("is_active").default(true).notNull(),
+  employmentType: varchar("employment_type"), // FT / PT / Casual / Apprentice
+  payCategory: varchar("pay_category"), // award / custom
+  xeroEmployeeId: varchar("xero_employee_id"), // Linked Xero Employee ID
+  xeroLinkedAt: timestamp("xero_linked_at"), // When the Xero link was established
+  xeroLinkedBy: varchar("xero_linked_by"), // Who linked the Xero account (principal only)
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -155,6 +160,19 @@ export const AUDIT_ACTIONS = {
   // Export actions
   TIMESHEET_EXPORTED: 'timesheet_exported',
   TIMESHEET_EMAILED: 'timesheet_emailed',
+  
+  // Xero integration actions
+  XERO_EMPLOYEE_LINKED: 'xero_employee_linked',
+  XERO_EMPLOYEE_UNLINKED: 'xero_employee_unlinked',
+  XERO_PAY_ITEM_MAPPED: 'xero_pay_item_mapped',
+  XERO_PAY_ITEM_UNMAPPED: 'xero_pay_item_unmapped',
+  XERO_PAYROLL_EXPORTED: 'xero_payroll_exported',
+  XERO_EXPORT_FAILED: 'xero_export_failed',
+  
+  // Principal override actions
+  PRINCIPAL_FORCE_APPROVE: 'principal_force_approve',
+  PRINCIPAL_FORCE_UNLOCK: 'principal_force_unlock',
+  PRINCIPAL_USER_RESET: 'principal_user_reset',
 } as const;
 
 // Settings table for admin configuration
@@ -167,6 +185,66 @@ export const settings = pgTable("settings", {
 
 export type InsertSettings = typeof settings.$inferInsert;
 export type Settings = typeof settings.$inferSelect;
+
+// Xero Pay Item Mappings - maps timesheet categories to Xero earnings rates
+export const xeroPayItemMappings = pgTable("xero_pay_item_mappings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  timesheetCategory: varchar("timesheet_category").notNull().unique(), // e.g., 'ordinary_hours', 'overtime_1_5x', 'sick_leave'
+  xeroEarningsRateId: varchar("xero_earnings_rate_id"), // Xero earnings rate ID
+  xeroEarningsRateName: varchar("xero_earnings_rate_name"), // Human readable name
+  isActive: boolean("is_active").default(true).notNull(),
+  createdBy: varchar("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export type XeroPayItemMapping = typeof xeroPayItemMappings.$inferSelect;
+export type InsertXeroPayItemMapping = typeof xeroPayItemMappings.$inferInsert;
+
+// Xero Export Logs - tracks all exports to Xero for audit purposes
+export const xeroExportLogs = pgTable("xero_export_logs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  exportType: varchar("export_type").notNull(), // 'single' or 'batch'
+  exportFormat: varchar("export_format").notNull(), // 'csv' or 'api'
+  payPeriodStart: date("pay_period_start").notNull(),
+  payPeriodEnd: date("pay_period_end").notNull(),
+  timesheetIds: jsonb("timesheet_ids").notNull(), // Array of timesheet IDs included
+  employeeIds: jsonb("employee_ids").notNull(), // Array of employee IDs included
+  totalOrdinaryHours: decimal("total_ordinary_hours", { precision: 10, scale: 2 }),
+  totalOvertimeHours: decimal("total_overtime_hours", { precision: 10, scale: 2 }),
+  totalLeaveHours: decimal("total_leave_hours", { precision: 10, scale: 2 }),
+  exportedBy: varchar("exported_by").notNull().references(() => users.id),
+  exportedAt: timestamp("exported_at").defaultNow(),
+  xeroPayRunId: varchar("xero_pay_run_id"), // Xero Pay Run ID when available
+  status: varchar("status").default("completed").notNull(), // 'completed', 'failed', 'pending'
+  errorMessage: text("error_message"),
+  ipAddress: varchar("ip_address"),
+  userAgent: text("user_agent"),
+});
+
+export type XeroExportLog = typeof xeroExportLogs.$inferSelect;
+export type InsertXeroExportLog = typeof xeroExportLogs.$inferInsert;
+
+// Xero timesheet categories for mapping
+export const XERO_TIMESHEET_CATEGORIES = {
+  ORDINARY_HOURS: 'ordinary_hours',
+  OVERTIME_1_5X: 'overtime_1_5x',
+  OVERTIME_2X: 'overtime_2x',
+  SATURDAY: 'saturday',
+  SUNDAY: 'sunday',
+  PUBLIC_HOLIDAY: 'public_holiday',
+  ANNUAL_LEAVE: 'annual_leave',
+  SICK_LEAVE: 'sick_leave',
+  PERSONAL_LEAVE: 'personal_leave',
+  RDO: 'rdo',
+  WORKERS_COMP: 'workers_comp',
+  INJURY_LEAVE: 'injury_leave',
+  TRAVEL_ALLOWANCE: 'travel_allowance',
+  SITE_ALLOWANCE: 'site_allowance',
+  TOOL_ALLOWANCE: 'tool_allowance',
+} as const;
+
+export type XeroTimesheetCategory = typeof XERO_TIMESHEET_CATEGORIES[keyof typeof XERO_TIMESHEET_CATEGORIES];
 
 // Timesheets table
 export const timesheets = pgTable("timesheets", {
@@ -239,6 +317,12 @@ export const timesheets = pgTable("timesheets", {
   isLocked: boolean("is_locked").default(false),
   lockedBy: varchar("locked_by").references(() => users.id),
   lockedAt: timestamp("locked_at"),
+  
+  // Payroll export tracking
+  payrollExportedAt: timestamp("payroll_exported_at"),
+  payrollExportedBy: varchar("payroll_exported_by").references(() => users.id),
+  payrollExportId: varchar("payroll_export_id"), // Reference to xeroExportLogs.id
+  payrollStatus: varchar("payroll_status"), // 'pending', 'exported', 'paid'
   
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),

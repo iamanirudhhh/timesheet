@@ -1605,6 +1605,325 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // ============= XERO INTEGRATION ROUTES =============
+
+  // Link employee to Xero (principal only)
+  app.post('/api/admin/users/:id/xero-link', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const principalId = req.user.claims.sub;
+      const targetUserId = req.params.id;
+      const { xeroEmployeeId, employmentType, payCategory } = req.body;
+
+      if (!xeroEmployeeId) {
+        return res.status(400).json({ message: "Xero Employee ID is required" });
+      }
+
+      const targetUser = await storage.getUser(targetUserId);
+      if (!targetUser) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      const previousXeroId = targetUser.xeroEmployeeId;
+
+      // Update user with Xero link
+      await storage.updateUserXeroLink(targetUserId, {
+        xeroEmployeeId,
+        employmentType,
+        payCategory,
+        xeroLinkedBy: principalId,
+        xeroLinkedAt: new Date(),
+      });
+
+      // Log the action
+      await storage.createAuditLog({
+        userId: principalId,
+        targetUserId,
+        action: AUDIT_ACTIONS.XERO_EMPLOYEE_LINKED,
+        previousValue: previousXeroId ? { xeroEmployeeId: previousXeroId } : null,
+        newValue: { xeroEmployeeId, employmentType, payCategory },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json({ message: "Xero link updated successfully" });
+    } catch (error) {
+      console.error("Failed to link Xero employee:", error);
+      res.status(500).json({ message: "Failed to update Xero link" });
+    }
+  });
+
+  // Unlink employee from Xero (principal only)
+  app.delete('/api/admin/users/:id/xero-link', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const principalId = req.user.claims.sub;
+      const targetUserId = req.params.id;
+
+      const targetUser = await storage.getUser(targetUserId);
+      if (!targetUser) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      const previousXeroId = targetUser.xeroEmployeeId;
+
+      // Remove Xero link
+      await storage.updateUserXeroLink(targetUserId, {
+        xeroEmployeeId: null,
+        xeroLinkedBy: null,
+        xeroLinkedAt: null,
+      });
+
+      // Log the action
+      await storage.createAuditLog({
+        userId: principalId,
+        targetUserId,
+        action: AUDIT_ACTIONS.XERO_EMPLOYEE_UNLINKED,
+        previousValue: { xeroEmployeeId: previousXeroId },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json({ message: "Xero link removed successfully" });
+    } catch (error) {
+      console.error("Failed to unlink Xero employee:", error);
+      res.status(500).json({ message: "Failed to remove Xero link" });
+    }
+  });
+
+  // Get pay item mappings
+  app.get('/api/admin/xero/pay-items', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const mappings = await storage.getXeroPayItemMappings();
+      res.json(mappings);
+    } catch (error) {
+      console.error("Failed to get pay item mappings:", error);
+      res.status(500).json({ message: "Failed to get pay item mappings" });
+    }
+  });
+
+  // Update pay item mapping (principal only)
+  app.post('/api/admin/xero/pay-items', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const principalId = req.user.claims.sub;
+      const { timesheetCategory, xeroEarningsRateId, xeroEarningsRateName } = req.body;
+
+      if (!timesheetCategory) {
+        return res.status(400).json({ message: "Timesheet category is required" });
+      }
+
+      await storage.upsertXeroPayItemMapping({
+        timesheetCategory,
+        xeroEarningsRateId,
+        xeroEarningsRateName,
+        createdBy: principalId,
+      });
+
+      // Log the action
+      await storage.createAuditLog({
+        userId: principalId,
+        action: AUDIT_ACTIONS.XERO_PAY_ITEM_MAPPED,
+        details: { timesheetCategory, xeroEarningsRateId, xeroEarningsRateName },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json({ message: "Pay item mapping updated successfully" });
+    } catch (error) {
+      console.error("Failed to update pay item mapping:", error);
+      res.status(500).json({ message: "Failed to update pay item mapping" });
+    }
+  });
+
+  // Get payroll readiness status
+  app.get('/api/admin/xero/payroll-readiness', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const { weekEnding } = req.query;
+      
+      // Get approved timesheets for the period
+      const approvedTimesheets = await storage.getApprovedTimesheetsForPayroll(weekEnding as string);
+      
+      // Get all users with Xero links
+      const users = await storage.getAllUsers();
+      const linkedUsers = users.filter(u => u.xeroEmployeeId);
+      const unlinkedUsers = users.filter(u => u.isActive && !u.xeroEmployeeId);
+      
+      // Get pay item mappings
+      const mappings = await storage.getXeroPayItemMappings();
+      const mappedCategories = mappings.filter(m => m.xeroEarningsRateId).map(m => m.timesheetCategory);
+      
+      // Check for missing mappings
+      const requiredCategories = ['ordinary_hours', 'overtime_1_5x', 'overtime_2x', 'sick_leave', 'annual_leave', 'rdo'];
+      const missingMappings = requiredCategories.filter(c => !mappedCategories.includes(c));
+      
+      // Check timesheets for issues
+      const issues: any[] = [];
+      const readyTimesheets: any[] = [];
+      
+      for (const ts of approvedTimesheets) {
+        const user = users.find(u => u.id === ts.userId);
+        
+        if (!user?.xeroEmployeeId) {
+          issues.push({
+            type: 'unlinked_employee',
+            timesheetId: ts.id,
+            employeeName: ts.employeeName,
+            message: `${ts.employeeName} is not linked to Xero`
+          });
+        } else if (ts.payrollExportedAt) {
+          issues.push({
+            type: 'already_exported',
+            timesheetId: ts.id,
+            employeeName: ts.employeeName,
+            message: `${ts.employeeName}'s timesheet was already exported`
+          });
+        } else {
+          readyTimesheets.push({
+            ...ts,
+            xeroEmployeeId: user.xeroEmployeeId
+          });
+        }
+      }
+      
+      res.json({
+        readyCount: readyTimesheets.length,
+        readyTimesheets,
+        issues,
+        linkedUsersCount: linkedUsers.length,
+        unlinkedUsers: unlinkedUsers.map(u => ({ id: u.id, name: `${u.firstName} ${u.lastName}`, email: u.email })),
+        missingMappings,
+        canExport: readyTimesheets.length > 0 && missingMappings.length === 0
+      });
+    } catch (error) {
+      console.error("Failed to get payroll readiness:", error);
+      res.status(500).json({ message: "Failed to get payroll readiness" });
+    }
+  });
+
+  // Export to Xero-compatible CSV
+  app.post('/api/admin/xero/export', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { timesheetIds, payPeriodStart, payPeriodEnd } = req.body;
+
+      if (!timesheetIds || !Array.isArray(timesheetIds) || timesheetIds.length === 0) {
+        return res.status(400).json({ message: "No timesheets selected for export" });
+      }
+
+      // Validate all timesheets are exportable
+      const users = await storage.getAllUsers();
+      const mappings = await storage.getXeroPayItemMappings();
+      const mappingMap = new Map(mappings.map(m => [m.timesheetCategory, m]));
+
+      const exportData: any[] = [];
+      const employeeIds: string[] = [];
+      let totalOrdinaryHours = 0;
+      let totalOvertimeHours = 0;
+      let totalLeaveHours = 0;
+
+      for (const tsId of timesheetIds) {
+        const ts = await storage.getTimesheetById(tsId);
+        if (!ts) {
+          return res.status(400).json({ message: `Timesheet ${tsId} not found` });
+        }
+
+        if (ts.status !== 'approved') {
+          return res.status(400).json({ message: `Timesheet for ${ts.employeeName} is not approved` });
+        }
+
+        const user = users.find(u => u.id === ts.userId);
+        if (!user?.xeroEmployeeId) {
+          return res.status(400).json({ message: `${ts.employeeName} is not linked to Xero` });
+        }
+
+        employeeIds.push(ts.userId);
+        
+        // Calculate totals
+        const ordinaryHours = parseFloat(String(ts.totalHours || 0));
+        const overtimeHours = parseFloat(String(ts.overtimeR1 || 0)) + parseFloat(String(ts.overtimeR2 || 0));
+        const leaveHours = parseFloat(String(ts.sickLeave || 0)) + parseFloat(String(ts.annualLeave || 0)) + parseFloat(String(ts.rdo || 0));
+        
+        totalOrdinaryHours += ordinaryHours;
+        totalOvertimeHours += overtimeHours;
+        totalLeaveHours += leaveHours;
+
+        exportData.push({
+          xeroEmployeeId: user.xeroEmployeeId,
+          employeeName: ts.employeeName,
+          weekEnding: ts.weekEnding,
+          ordinaryHours,
+          overtimeR1: parseFloat(String(ts.overtimeR1 || 0)),
+          overtimeR2: parseFloat(String(ts.overtimeR2 || 0)),
+          sickLeave: parseFloat(String(ts.sickLeave || 0)),
+          annualLeave: parseFloat(String(ts.annualLeave || 0)),
+          rdo: parseFloat(String(ts.rdo || 0)),
+          totalKilometers: parseFloat(String(ts.totalKilometers || 0)),
+          timesheetId: ts.id
+        });
+      }
+
+      // Generate Xero-compatible CSV
+      let csv = 'Xero Employee ID,Employee Name,Pay Period End,Ordinary Hours,Overtime 1.5x,Overtime 2.0x,Annual Leave,Personal Leave,RDO,Travel KM,Timesheet Reference\n';
+
+      for (const row of exportData) {
+        csv += `${row.xeroEmployeeId},"${row.employeeName}",${row.weekEnding},${row.ordinaryHours},${row.overtimeR1},${row.overtimeR2},${row.annualLeave},${row.sickLeave},${row.rdo},${row.totalKilometers},${row.timesheetId}\n`;
+      }
+
+      // Create export log
+      const exportLog = await storage.createXeroExportLog({
+        exportType: 'batch',
+        exportFormat: 'csv',
+        payPeriodStart: payPeriodStart || exportData[0]?.weekEnding,
+        payPeriodEnd: payPeriodEnd || exportData[0]?.weekEnding,
+        timesheetIds,
+        employeeIds,
+        totalOrdinaryHours: String(totalOrdinaryHours),
+        totalOvertimeHours: String(totalOvertimeHours),
+        totalLeaveHours: String(totalLeaveHours),
+        exportedBy: userId,
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      // Mark timesheets as exported
+      for (const tsId of timesheetIds) {
+        await storage.markTimesheetExported(tsId, userId, exportLog.id);
+      }
+
+      // Log the action
+      await storage.createAuditLog({
+        userId,
+        action: AUDIT_ACTIONS.XERO_PAYROLL_EXPORTED,
+        details: { 
+          exportId: exportLog.id,
+          timesheetCount: timesheetIds.length,
+          totalOrdinaryHours,
+          totalOvertimeHours,
+          totalLeaveHours
+        },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', `attachment; filename="xero-payroll-${payPeriodEnd || 'export'}.csv"`);
+      res.send(csv);
+    } catch (error) {
+      console.error("Failed to export to Xero:", error);
+      res.status(500).json({ message: "Failed to export to Xero" });
+    }
+  });
+
+  // Get Xero export history
+  app.get('/api/admin/xero/exports', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const { limit } = req.query;
+      const exports = await storage.getXeroExportLogs(limit ? parseInt(limit as string) : 50);
+      res.json(exports);
+    } catch (error) {
+      console.error("Failed to get export history:", error);
+      res.status(500).json({ message: "Failed to get export history" });
+    }
+  });
+
   const httpServer = createServer(app);
   return httpServer;
 }
