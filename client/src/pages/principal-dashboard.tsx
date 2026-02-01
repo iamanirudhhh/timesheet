@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
@@ -29,7 +29,13 @@ import {
   RefreshCw,
   DollarSign,
   Link as LinkIcon,
-  Download
+  Download,
+  Bell,
+  Clock,
+  Scale,
+  Plus,
+  Trash2,
+  Edit
 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Link } from "wouter";
@@ -290,6 +296,166 @@ export default function PrincipalDashboard() {
     },
   });
 
+  // Reminder Settings state
+  const [reminderDay, setReminderDay] = useState("5");
+  const [reminderTime, setReminderTime] = useState("09:00");
+  const [maxReminders, setMaxReminders] = useState("3");
+  const [escalateAfter, setEscalateAfter] = useState("3");
+  const [remindersEnabled, setRemindersEnabled] = useState(true);
+
+  // Compliance Rules state
+  const [complianceDialogOpen, setComplianceDialogOpen] = useState(false);
+  const [editingRule, setEditingRule] = useState<any>(null);
+  const [newRuleName, setNewRuleName] = useState("");
+  const [newRuleType, setNewRuleType] = useState("");
+  const [newRuleThreshold, setNewRuleThreshold] = useState("");
+  const [newRuleDescription, setNewRuleDescription] = useState("");
+
+  // Declaration state
+  const [declarationDialogOpen, setDeclarationDialogOpen] = useState(false);
+  const [newDeclarationText, setNewDeclarationText] = useState("");
+
+  // Reminder Settings query
+  const { data: reminderSettings, isLoading: reminderSettingsLoading, isError: reminderSettingsError } = useQuery<any>({
+    queryKey: ["/api/admin/reminder-settings"],
+  });
+
+  // Sync reminder settings to state when loaded
+  useEffect(() => {
+    if (reminderSettings) {
+      setReminderDay(String(reminderSettings.reminderDay ?? 5));
+      setReminderTime(reminderSettings.reminderTime ?? "09:00");
+      setMaxReminders(String(reminderSettings.maxReminders ?? 3));
+      setEscalateAfter(String(reminderSettings.escalateToAdminAfter ?? 3));
+      setRemindersEnabled(reminderSettings.isEnabled ?? true);
+    }
+  }, [reminderSettings]);
+
+  // Compliance Rules query
+  const { data: complianceRules = [], isLoading: complianceRulesLoading, isError: complianceRulesError } = useQuery<any[]>({
+    queryKey: ["/api/admin/compliance-rules"],
+  });
+
+  // Declarations query
+  const { data: declarations = [], isLoading: declarationsLoading, isError: declarationsError } = useQuery<any[]>({
+    queryKey: ["/api/admin/declarations"],
+  });
+
+  // Update reminder settings mutation
+  const updateRemindersMutation = useMutation({
+    mutationFn: async (settings: any) => {
+      return apiRequest("POST", "/api/admin/reminder-settings", settings);
+    },
+    onSuccess: () => {
+      toast({ title: "Settings Updated", description: "Reminder settings have been saved." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/reminder-settings"] });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to update reminder settings.", variant: "destructive" });
+    },
+  });
+
+  // Create compliance rule mutation
+  const createRuleMutation = useMutation({
+    mutationFn: async (rule: any) => {
+      return apiRequest("POST", "/api/admin/compliance-rules", rule);
+    },
+    onSuccess: () => {
+      toast({ title: "Rule Created", description: "Compliance rule has been created." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/compliance-rules"] });
+      setComplianceDialogOpen(false);
+      resetRuleForm();
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to create compliance rule.", variant: "destructive" });
+    },
+  });
+
+  // Update compliance rule mutation
+  const updateRuleMutation = useMutation({
+    mutationFn: async ({ id, ...updates }: any) => {
+      return apiRequest("PATCH", `/api/admin/compliance-rules/${id}`, updates);
+    },
+    onSuccess: () => {
+      toast({ title: "Rule Updated", description: "Compliance rule has been updated." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/compliance-rules"] });
+      setComplianceDialogOpen(false);
+      resetRuleForm();
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to update compliance rule.", variant: "destructive" });
+    },
+  });
+
+  // Delete compliance rule mutation
+  const deleteRuleMutation = useMutation({
+    mutationFn: async (id: string) => {
+      return apiRequest("DELETE", `/api/admin/compliance-rules/${id}`);
+    },
+    onSuccess: () => {
+      toast({ title: "Rule Deleted", description: "Compliance rule has been deleted." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/compliance-rules"] });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to delete compliance rule.", variant: "destructive" });
+    },
+  });
+
+  // Create declaration version mutation
+  const createDeclarationMutation = useMutation({
+    mutationFn: async (declarationText: string) => {
+      return apiRequest("POST", "/api/admin/declarations", { declarationText });
+    },
+    onSuccess: () => {
+      toast({ title: "Declaration Created", description: "New declaration version has been created and is now active." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/declarations"] });
+      setDeclarationDialogOpen(false);
+      setNewDeclarationText("");
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to create declaration version.", variant: "destructive" });
+    },
+  });
+
+  const resetRuleForm = () => {
+    setEditingRule(null);
+    setNewRuleName("");
+    setNewRuleType("");
+    setNewRuleThreshold("");
+    setNewRuleDescription("");
+  };
+
+  const openEditRule = (rule: any) => {
+    setEditingRule(rule);
+    setNewRuleName(rule.name);
+    setNewRuleType(rule.ruleType);
+    setNewRuleThreshold(String(rule.threshold));
+    setNewRuleDescription(rule.description || "");
+    setComplianceDialogOpen(true);
+  };
+
+  const handleSaveRule = () => {
+    const threshold = parseFloat(newRuleThreshold);
+    if (isNaN(threshold) || threshold <= 0) {
+      toast({ title: "Validation Error", description: "Threshold must be a positive number.", variant: "destructive" });
+      return;
+    }
+
+    const ruleData = {
+      name: newRuleName,
+      ruleType: newRuleType,
+      threshold,
+      description: newRuleDescription,
+      isActive: true,
+    };
+
+    if (editingRule) {
+      updateRuleMutation.mutate({ id: editingRule.id, ...ruleData });
+    } else {
+      createRuleMutation.mutate(ruleData);
+    }
+  };
+
   const handleOverrideAction = () => {
     if (!overrideReason.trim()) {
       toast({ title: "Error", description: "Reason is required for override actions.", variant: "destructive" });
@@ -372,7 +538,7 @@ export default function PrincipalDashboard() {
 
       <main className="max-w-7xl mx-auto p-4 space-y-6">
         <Tabs defaultValue="users" className="w-full">
-          <TabsList className="grid w-full grid-cols-5">
+          <TabsList className="flex flex-wrap gap-1 h-auto p-1">
             <TabsTrigger value="users" data-testid="tab-users">
               <Users className="w-4 h-4 mr-2" />
               Users
@@ -381,9 +547,21 @@ export default function PrincipalDashboard() {
               <Shield className="w-4 h-4 mr-2" />
               Permissions
             </TabsTrigger>
+            <TabsTrigger value="reminders" data-testid="tab-reminders">
+              <Bell className="w-4 h-4 mr-2" />
+              Reminders
+            </TabsTrigger>
+            <TabsTrigger value="compliance" data-testid="tab-compliance">
+              <Scale className="w-4 h-4 mr-2" />
+              Compliance
+            </TabsTrigger>
+            <TabsTrigger value="declarations" data-testid="tab-declarations">
+              <FileText className="w-4 h-4 mr-2" />
+              Declarations
+            </TabsTrigger>
             <TabsTrigger value="xero" data-testid="tab-xero">
               <DollarSign className="w-4 h-4 mr-2" />
-              Xero Payroll
+              Xero
             </TabsTrigger>
             <TabsTrigger value="overrides" data-testid="tab-overrides">
               <Zap className="w-4 h-4 mr-2" />
@@ -391,7 +569,7 @@ export default function PrincipalDashboard() {
             </TabsTrigger>
             <TabsTrigger value="audit" data-testid="tab-audit">
               <History className="w-4 h-4 mr-2" />
-              Audit Logs
+              Audit
             </TabsTrigger>
           </TabsList>
 
@@ -506,6 +684,280 @@ export default function PrincipalDashboard() {
                 <p className="text-sm text-muted-foreground mt-4">
                   To assign permissions, click the shield icon next to a user in the User Management tab.
                 </p>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="reminders" className="mt-4">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Bell className="w-5 h-5" />
+                  Submission Reminder Settings
+                </CardTitle>
+                <CardDescription>Configure automated timesheet submission reminders</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-6">
+                {reminderSettingsLoading ? (
+                  <p className="text-center py-8 text-muted-foreground">Loading settings...</p>
+                ) : reminderSettingsError ? (
+                  <div className="text-center py-8">
+                    <AlertCircle className="w-8 h-8 mx-auto mb-2 text-destructive" />
+                    <p className="text-destructive">Failed to load reminder settings</p>
+                  </div>
+                ) : (
+                <>
+                <div className="flex items-center gap-4">
+                  <Checkbox 
+                    id="reminders-enabled" 
+                    checked={remindersEnabled}
+                    onCheckedChange={(checked) => setRemindersEnabled(checked as boolean)}
+                    data-testid="checkbox-reminders-enabled"
+                  />
+                  <Label htmlFor="reminders-enabled">Enable Submission Reminders</Label>
+                </div>
+                
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label>Reminder Day</Label>
+                    <Select value={reminderDay} onValueChange={setReminderDay}>
+                      <SelectTrigger data-testid="select-reminder-day">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="0">Sunday</SelectItem>
+                        <SelectItem value="1">Monday</SelectItem>
+                        <SelectItem value="2">Tuesday</SelectItem>
+                        <SelectItem value="3">Wednesday</SelectItem>
+                        <SelectItem value="4">Thursday</SelectItem>
+                        <SelectItem value="5">Friday</SelectItem>
+                        <SelectItem value="6">Saturday</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground">Day to send reminders for missing timesheets</p>
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <Label>Reminder Time</Label>
+                    <Input
+                      type="time"
+                      value={reminderTime}
+                      onChange={(e) => setReminderTime(e.target.value)}
+                      data-testid="input-reminder-time"
+                    />
+                    <p className="text-xs text-muted-foreground">Time to send initial reminder (Australia/Sydney)</p>
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <Label>Max Reminders</Label>
+                    <Select value={maxReminders} onValueChange={setMaxReminders}>
+                      <SelectTrigger data-testid="select-max-reminders">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="1">1</SelectItem>
+                        <SelectItem value="2">2</SelectItem>
+                        <SelectItem value="3">3</SelectItem>
+                        <SelectItem value="4">4</SelectItem>
+                        <SelectItem value="5">5</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground">Maximum reminders before escalation</p>
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <Label>Escalate to Admin After</Label>
+                    <Select value={escalateAfter} onValueChange={setEscalateAfter}>
+                      <SelectTrigger data-testid="select-escalate-after">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="1">1 reminder</SelectItem>
+                        <SelectItem value="2">2 reminders</SelectItem>
+                        <SelectItem value="3">3 reminders</SelectItem>
+                        <SelectItem value="4">4 reminders</SelectItem>
+                        <SelectItem value="5">5 reminders</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground">Escalate to admin after this many reminders</p>
+                  </div>
+                </div>
+                
+                <Button 
+                  onClick={() => updateRemindersMutation.mutate({
+                    isEnabled: remindersEnabled,
+                    reminderDay: parseInt(reminderDay),
+                    reminderTime,
+                    maxReminders: parseInt(maxReminders),
+                    escalateToAdminAfter: parseInt(escalateAfter),
+                    timezone: "Australia/Sydney"
+                  })}
+                  disabled={updateRemindersMutation.isPending}
+                  data-testid="button-save-reminders"
+                >
+                  Save Reminder Settings
+                </Button>
+                </>
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="compliance" className="mt-4">
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between gap-4">
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    <Scale className="w-5 h-5" />
+                    Compliance Rules
+                  </CardTitle>
+                  <CardDescription>Configure break time, overtime, and shift length rules</CardDescription>
+                </div>
+                <Button 
+                  onClick={() => {
+                    resetRuleForm();
+                    setComplianceDialogOpen(true);
+                  }}
+                  data-testid="button-add-rule"
+                >
+                  <Plus className="w-4 h-4 mr-2" />
+                  Add Rule
+                </Button>
+              </CardHeader>
+              <CardContent>
+                {complianceRulesLoading ? (
+                  <p className="text-center py-8 text-muted-foreground">Loading compliance rules...</p>
+                ) : complianceRulesError ? (
+                  <div className="text-center py-8">
+                    <AlertCircle className="w-8 h-8 mx-auto mb-2 text-destructive" />
+                    <p className="text-destructive">Failed to load compliance rules</p>
+                  </div>
+                ) : complianceRules.length === 0 ? (
+                  <div className="text-center py-8 text-muted-foreground">
+                    <Scale className="w-12 h-12 mx-auto mb-4 opacity-50" />
+                    <p>No compliance rules configured yet.</p>
+                    <p className="text-sm">Add rules to monitor break times, overtime limits, and shift lengths.</p>
+                  </div>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Rule Name</TableHead>
+                        <TableHead>Type</TableHead>
+                        <TableHead>Threshold</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead className="text-right">Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {complianceRules.map((rule: any) => (
+                        <TableRow key={rule.id} data-testid={`row-rule-${rule.id}`}>
+                          <TableCell className="font-medium">{rule.name}</TableCell>
+                          <TableCell>
+                            <Badge variant="outline">
+                              {rule.ruleType.replace(/_/g, ' ')}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>{rule.threshold} hours</TableCell>
+                          <TableCell>
+                            <Badge variant={rule.isActive ? "default" : "secondary"}>
+                              {rule.isActive ? "Active" : "Inactive"}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex items-center justify-end gap-2">
+                              <Button 
+                                size="icon" 
+                                variant="ghost"
+                                onClick={() => openEditRule(rule)}
+                                data-testid={`button-edit-rule-${rule.id}`}
+                              >
+                                <Edit className="w-4 h-4" />
+                              </Button>
+                              <Button 
+                                size="icon" 
+                                variant="ghost"
+                                onClick={() => deleteRuleMutation.mutate(rule.id)}
+                                data-testid={`button-delete-rule-${rule.id}`}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="declarations" className="mt-4">
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between gap-4">
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    <FileText className="w-5 h-5" />
+                    Declaration Text Versions
+                  </CardTitle>
+                  <CardDescription>Manage the employee declaration text shown during timesheet submission</CardDescription>
+                </div>
+                <Button 
+                  onClick={() => setDeclarationDialogOpen(true)}
+                  data-testid="button-add-declaration"
+                >
+                  <Plus className="w-4 h-4 mr-2" />
+                  New Version
+                </Button>
+              </CardHeader>
+              <CardContent>
+                {declarationsLoading ? (
+                  <p className="text-center py-8 text-muted-foreground">Loading declarations...</p>
+                ) : declarationsError ? (
+                  <div className="text-center py-8">
+                    <AlertCircle className="w-8 h-8 mx-auto mb-2 text-destructive" />
+                    <p className="text-destructive">Failed to load declarations</p>
+                  </div>
+                ) : declarations.length === 0 ? (
+                  <div className="text-center py-8 text-muted-foreground">
+                    <FileText className="w-12 h-12 mx-auto mb-4 opacity-50" />
+                    <p>No declaration versions created yet.</p>
+                    <p className="text-sm">Create a declaration version to display legal text during submission.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {declarations.map((decl: any, index: number) => (
+                      <div 
+                        key={decl.id} 
+                        className={`p-4 border rounded ${!decl.effectiveTo ? 'border-primary bg-primary/5' : ''}`}
+                        data-testid={`declaration-${decl.id}`}
+                      >
+                        <div className="flex items-center justify-between mb-2">
+                          <div className="flex items-center gap-2">
+                            <Badge variant={!decl.effectiveTo ? "default" : "secondary"}>
+                              Version {decl.version}
+                            </Badge>
+                            {!decl.effectiveTo && (
+                              <Badge variant="outline" className="bg-green-500/10 text-green-600 border-green-500/20">
+                                Active
+                              </Badge>
+                            )}
+                          </div>
+                          <span className="text-xs text-muted-foreground">
+                            Created: {new Date(decl.createdAt).toLocaleDateString()}
+                          </span>
+                        </div>
+                        <p className="text-sm whitespace-pre-wrap">{decl.declarationText}</p>
+                        {decl.effectiveTo && (
+                          <p className="text-xs text-muted-foreground mt-2">
+                            Retired: {new Date(decl.effectiveTo).toLocaleDateString()}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </CardContent>
             </Card>
           </TabsContent>
@@ -1163,6 +1615,131 @@ export default function PrincipalDashboard() {
               data-testid="button-confirm-xero-link"
             >
               Link to Xero
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={complianceDialogOpen} onOpenChange={setComplianceDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {editingRule ? 'Edit Compliance Rule' : 'Add Compliance Rule'}
+            </DialogTitle>
+            <DialogDescription>
+              Configure threshold values for break time and overtime monitoring
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="rule-name">Rule Name *</Label>
+              <Input
+                id="rule-name"
+                type="text"
+                placeholder="e.g., Maximum Daily Hours"
+                value={newRuleName}
+                onChange={(e) => setNewRuleName(e.target.value)}
+                data-testid="input-rule-name"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Rule Type *</Label>
+              <Select value={newRuleType} onValueChange={setNewRuleType}>
+                <SelectTrigger data-testid="select-rule-type">
+                  <SelectValue placeholder="Select rule type" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="break_time">Break Time Required</SelectItem>
+                  <SelectItem value="overtime_daily">Daily Overtime Threshold</SelectItem>
+                  <SelectItem value="overtime_weekly">Weekly Overtime Threshold</SelectItem>
+                  <SelectItem value="shift_length">Maximum Shift Length</SelectItem>
+                  <SelectItem value="long_shift_no_break">Long Shift Without Break</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="rule-threshold">Threshold (hours) *</Label>
+              <Input
+                id="rule-threshold"
+                type="number"
+                step="0.5"
+                placeholder="e.g., 10"
+                value={newRuleThreshold}
+                onChange={(e) => setNewRuleThreshold(e.target.value)}
+                data-testid="input-rule-threshold"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="rule-description">Description (optional)</Label>
+              <Textarea
+                id="rule-description"
+                placeholder="Describe when this rule should apply"
+                value={newRuleDescription}
+                onChange={(e) => setNewRuleDescription(e.target.value)}
+                data-testid="input-rule-description"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => {
+              setComplianceDialogOpen(false);
+              resetRuleForm();
+            }}>
+              Cancel
+            </Button>
+            <Button 
+              onClick={handleSaveRule}
+              disabled={!newRuleName.trim() || !newRuleType || !newRuleThreshold || createRuleMutation.isPending || updateRuleMutation.isPending}
+              data-testid="button-save-rule"
+            >
+              {editingRule ? 'Update Rule' : 'Create Rule'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={declarationDialogOpen} onOpenChange={setDeclarationDialogOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Create New Declaration Version</DialogTitle>
+            <DialogDescription>
+              This text will be shown to employees when submitting timesheets. Creating a new version will retire the current active version.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="declaration-text">Declaration Text *</Label>
+              <Textarea
+                id="declaration-text"
+                placeholder="Enter the declaration text that employees will agree to..."
+                value={newDeclarationText}
+                onChange={(e) => setNewDeclarationText(e.target.value)}
+                className="min-h-[200px]"
+                data-testid="input-declaration-text"
+              />
+            </div>
+            <div className="p-4 bg-muted rounded">
+              <p className="text-sm font-medium mb-2">Important Notes:</p>
+              <ul className="text-sm text-muted-foreground list-disc list-inside space-y-1">
+                <li>Previous versions will be retained for audit purposes</li>
+                <li>All new submissions will use the new declaration text</li>
+                <li>Previously submitted timesheets retain their original declaration</li>
+              </ul>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => {
+              setDeclarationDialogOpen(false);
+              setNewDeclarationText("");
+            }}>
+              Cancel
+            </Button>
+            <Button 
+              onClick={() => createDeclarationMutation.mutate(newDeclarationText)}
+              disabled={!newDeclarationText.trim() || createDeclarationMutation.isPending}
+              data-testid="button-create-declaration"
+            >
+              Create Version
             </Button>
           </DialogFooter>
         </DialogContent>
