@@ -35,6 +35,7 @@ Preferred communication style: Simple, everyday language.
 
 **Routing**: Wouter for lightweight client-side routing with the following routes:
 - `/` - Landing page (unauthenticated) or Timesheet page (authenticated)
+- `/history` - Employee timesheet history with employment summary
 - `/admin` - Admin Dashboard (admin/principal only)
 - `/principal` - Principal Admin Console (principal only)
 
@@ -73,6 +74,22 @@ Preferred communication style: Simple, everyday language.
 - `GET /api/users/:id/permissions` - Get user permissions
 - `POST /api/admin/users/:id/permissions` - Grant permission
 - `DELETE /api/admin/users/:id/permissions/:permission` - Revoke permission
+
+*Export Operations:*
+- `GET /api/timesheets/:id/export/pdf` - Export timesheet as PDF
+- `GET /api/timesheets/:id/export/csv` - Export timesheet as CSV
+- `POST /api/admin/timesheets/export/combined` - Batch export multiple timesheets (PDF/CSV)
+
+*History & Reporting:*
+- `GET /api/timesheets/history/organized` - Get timesheets organized by year/month/week
+- `GET /api/users/:id/employment-summary` - Get employment totals (hours, overtime, leave, km)
+- `GET /api/admin/workforce-summary` - Get workforce-wide statistics
+- `GET /api/timesheets/reminders` - Get submission reminders (missing/overdue/rejected)
+
+*Principal Override Operations (requires principal role):*
+- `POST /api/principal/timesheets/:id/force-approve` - Force approve timesheet with reason
+- `POST /api/principal/timesheets/:id/force-unlock` - Force unlock locked timesheet with reason
+- `POST /api/principal/users/:id/reset` - Reset user to default state with reason
 
 **Authentication**: Replit Auth integration using OpenID Connect (OIDC) with Passport.js strategy. Session management includes:
 - PostgreSQL-backed session storage using `connect-pg-simple`
