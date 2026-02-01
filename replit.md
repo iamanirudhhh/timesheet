@@ -91,6 +91,25 @@ Preferred communication style: Simple, everyday language.
 - `POST /api/principal/timesheets/:id/force-unlock` - Force unlock locked timesheet with reason
 - `POST /api/principal/users/:id/reset` - Reset user to default state with reason
 
+*Reminder Management (principal only):*
+- `GET /api/admin/reminder-settings` - Get reminder settings (daysBefore, dayOfWeek, reminderTime)
+- `PUT /api/admin/reminder-settings` - Update reminder settings
+- `GET /api/timesheets/reminders` - Get submission reminders (missing/overdue/rejected)
+
+*Compliance Rules (principal only):*
+- `GET /api/admin/compliance-rules` - Get all compliance rules
+- `POST /api/admin/compliance-rules` - Create new compliance rule
+- `PUT /api/admin/compliance-rules/:id` - Update compliance rule
+- `DELETE /api/admin/compliance-rules/:id` - Delete compliance rule
+
+*Declaration Text Versioning (principal only):*
+- `GET /api/admin/declarations` - Get all declaration text versions
+- `GET /api/declarations/current` - Get current active declaration
+- `POST /api/admin/declarations` - Create new declaration version (retires previous)
+
+*Audit Log Export (admin/principal):*
+- `GET /api/admin/audit-logs/export` - Export audit logs as CSV with optional filters (userId, action, startDate, endDate)
+
 **Authentication**: Replit Auth integration using OpenID Connect (OIDC) with Passport.js strategy. Session management includes:
 - PostgreSQL-backed session storage using `connect-pg-simple`
 - 7-day session TTL
@@ -190,6 +209,25 @@ Preferred communication style: Simple, everyday language.
    - `status` (pending/completed/failed)
    - `errorMessage` (if failed)
    - `fileName` (exported file name)
+
+9. **Compliance Rules Table** - Break time and overtime compliance monitoring
+   - `id` (UUID primary key)
+   - `name` (rule name)
+   - `ruleType` (break_time/overtime_daily/overtime_weekly/shift_length/long_shift_no_break)
+   - `threshold` (numeric value in hours/minutes)
+   - `description` (optional explanation)
+   - `isActive` (boolean)
+   - `createdBy` (foreign key to users)
+   - Timestamps
+
+10. **Declarations Table** - Versioned legal declaration text for timesheet submissions
+    - `id` (UUID primary key)
+    - `version` (integer version number)
+    - `declarationText` (legal text shown to employees)
+    - `effectiveFrom` (timestamp when version became active)
+    - `effectiveTo` (timestamp when version was retired, null = current)
+    - `createdBy` (foreign key to users)
+    - Timestamps
 
 **User Roles**:
 - **Employee (role=0)**: Submit timesheets, view own history, approve edits made by management
