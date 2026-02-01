@@ -3,6 +3,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -25,7 +26,10 @@ import {
   X,
   Zap,
   Unlock,
-  RefreshCw
+  RefreshCw,
+  DollarSign,
+  Link as LinkIcon,
+  Download
 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Link } from "wouter";
@@ -222,6 +226,54 @@ export default function PrincipalDashboard() {
     },
   });
 
+  // Xero state
+  const [xeroLinkDialogOpen, setXeroLinkDialogOpen] = useState(false);
+  const [xeroEmployeeId, setXeroEmployeeId] = useState("");
+  const [employmentType, setEmploymentType] = useState("");
+  const [payCategory, setPayCategory] = useState("");
+
+  // Xero queries
+  const { data: payrollReadiness } = useQuery<any>({
+    queryKey: ["/api/admin/xero/payroll-readiness"],
+  });
+
+  const { data: xeroExports = [] } = useQuery<any[]>({
+    queryKey: ["/api/admin/xero/exports"],
+  });
+
+  // Xero mutations
+  const linkXeroMutation = useMutation({
+    mutationFn: async ({ userId, xeroEmployeeId, employmentType, payCategory }: any) => {
+      return apiRequest("POST", `/api/admin/users/${userId}/xero-link`, { xeroEmployeeId, employmentType, payCategory });
+    },
+    onSuccess: () => {
+      toast({ title: "Xero Linked", description: "Employee has been linked to Xero successfully." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/users"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/xero/payroll-readiness"] });
+      setXeroLinkDialogOpen(false);
+      setXeroEmployeeId("");
+      setEmploymentType("");
+      setPayCategory("");
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to link Xero employee.", variant: "destructive" });
+    },
+  });
+
+  const unlinkXeroMutation = useMutation({
+    mutationFn: async (userId: string) => {
+      return apiRequest("DELETE", `/api/admin/users/${userId}/xero-link`);
+    },
+    onSuccess: () => {
+      toast({ title: "Xero Unlinked", description: "Xero link has been removed." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/users"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/xero/payroll-readiness"] });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to unlink Xero employee.", variant: "destructive" });
+    },
+  });
+
   const handleOverrideAction = () => {
     if (!overrideReason.trim()) {
       toast({ title: "Error", description: "Reason is required for override actions.", variant: "destructive" });
@@ -304,7 +356,7 @@ export default function PrincipalDashboard() {
 
       <main className="max-w-7xl mx-auto p-4 space-y-6">
         <Tabs defaultValue="users" className="w-full">
-          <TabsList className="grid w-full grid-cols-4">
+          <TabsList className="grid w-full grid-cols-5">
             <TabsTrigger value="users" data-testid="tab-users">
               <Users className="w-4 h-4 mr-2" />
               Users
@@ -312,6 +364,10 @@ export default function PrincipalDashboard() {
             <TabsTrigger value="permissions" data-testid="tab-permissions">
               <Shield className="w-4 h-4 mr-2" />
               Permissions
+            </TabsTrigger>
+            <TabsTrigger value="xero" data-testid="tab-xero">
+              <DollarSign className="w-4 h-4 mr-2" />
+              Xero Payroll
             </TabsTrigger>
             <TabsTrigger value="overrides" data-testid="tab-overrides">
               <Zap className="w-4 h-4 mr-2" />
@@ -436,6 +492,187 @@ export default function PrincipalDashboard() {
                 </p>
               </CardContent>
             </Card>
+          </TabsContent>
+
+          <TabsContent value="xero" className="mt-4">
+            <div className="grid gap-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <LinkIcon className="w-5 h-5" />
+                    Employee Xero Linking
+                  </CardTitle>
+                  <CardDescription>Link employees to their Xero Employee IDs for payroll processing</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Name</TableHead>
+                          <TableHead>Email</TableHead>
+                          <TableHead>Xero Employee ID</TableHead>
+                          <TableHead>Employment Type</TableHead>
+                          <TableHead>Pay Category</TableHead>
+                          <TableHead className="text-right">Actions</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {allUsers.filter(u => u.isActive).map((u) => (
+                          <TableRow key={u.id} data-testid={`row-xero-user-${u.id}`}>
+                            <TableCell className="font-medium">{u.firstName} {u.lastName}</TableCell>
+                            <TableCell>{u.email}</TableCell>
+                            <TableCell>
+                              {u.xeroEmployeeId ? (
+                                <Badge variant="outline" className="font-mono">{u.xeroEmployeeId}</Badge>
+                              ) : (
+                                <span className="text-muted-foreground text-sm">Not linked</span>
+                              )}
+                            </TableCell>
+                            <TableCell>{u.employmentType || "-"}</TableCell>
+                            <TableCell>{u.payCategory || "-"}</TableCell>
+                            <TableCell className="text-right">
+                              {u.xeroEmployeeId ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => unlinkXeroMutation.mutate(u.id)}
+                                  data-testid={`button-unlink-xero-${u.id}`}
+                                >
+                                  Unlink
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  onClick={() => {
+                                    setSelectedUser(u);
+                                    setXeroEmployeeId("");
+                                    setEmploymentType(u.employmentType || "");
+                                    setPayCategory(u.payCategory || "");
+                                    setXeroLinkDialogOpen(true);
+                                  }}
+                                  data-testid={`button-link-xero-${u.id}`}
+                                >
+                                  <LinkIcon className="w-4 h-4 mr-1" />
+                                  Link
+                                </Button>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <DollarSign className="w-5 h-5" />
+                    Payroll Readiness
+                  </CardTitle>
+                  <CardDescription>Status of approved timesheets ready for Xero export</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {payrollReadiness ? (
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                        <div className="p-4 bg-muted rounded-lg text-center">
+                          <div className="text-2xl font-bold text-green-600">{payrollReadiness.readyCount}</div>
+                          <div className="text-sm text-muted-foreground">Ready for Export</div>
+                        </div>
+                        <div className="p-4 bg-muted rounded-lg text-center">
+                          <div className="text-2xl font-bold">{payrollReadiness.linkedUsersCount}</div>
+                          <div className="text-sm text-muted-foreground">Linked Employees</div>
+                        </div>
+                        <div className="p-4 bg-muted rounded-lg text-center">
+                          <div className="text-2xl font-bold text-amber-600">{payrollReadiness.unlinkedUsers?.length || 0}</div>
+                          <div className="text-sm text-muted-foreground">Unlinked Employees</div>
+                        </div>
+                        <div className="p-4 bg-muted rounded-lg text-center">
+                          <div className="text-2xl font-bold text-red-600">{payrollReadiness.issues?.length || 0}</div>
+                          <div className="text-sm text-muted-foreground">Issues</div>
+                        </div>
+                      </div>
+
+                      {payrollReadiness.issues?.length > 0 && (
+                        <div className="border-l-4 border-amber-500 pl-4 py-2 bg-amber-50 dark:bg-amber-950/30 rounded">
+                          <p className="font-medium text-amber-800 dark:text-amber-200">Export Issues:</p>
+                          <ul className="list-disc list-inside text-sm text-muted-foreground mt-1">
+                            {payrollReadiness.issues.slice(0, 5).map((issue: any, i: number) => (
+                              <li key={i}>{issue.message}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {payrollReadiness.missingMappings?.length > 0 && (
+                        <div className="border-l-4 border-red-500 pl-4 py-2 bg-red-50 dark:bg-red-950/30 rounded">
+                          <p className="font-medium text-red-800 dark:text-red-200">Missing Pay Item Mappings:</p>
+                          <p className="text-sm text-muted-foreground mt-1">
+                            The following categories need to be mapped to Xero earnings rates: {payrollReadiness.missingMappings.join(", ")}
+                          </p>
+                        </div>
+                      )}
+
+                      <Button 
+                        disabled={!payrollReadiness.canExport}
+                        className="w-full"
+                        data-testid="button-export-xero"
+                      >
+                        <Download className="w-4 h-4 mr-2" />
+                        Export {payrollReadiness.readyCount} Timesheets to Xero
+                      </Button>
+                    </div>
+                  ) : (
+                    <p className="text-center text-muted-foreground py-4">Loading payroll status...</p>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <FileText className="w-5 h-5" />
+                    Export History
+                  </CardTitle>
+                  <CardDescription>Recent Xero payroll exports</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {xeroExports.length > 0 ? (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Export Date</TableHead>
+                          <TableHead>Pay Period</TableHead>
+                          <TableHead>Employees</TableHead>
+                          <TableHead>Total Hours</TableHead>
+                          <TableHead>Status</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {xeroExports.slice(0, 10).map((exp: any) => (
+                          <TableRow key={exp.id}>
+                            <TableCell>{formatDate(exp.exportedAt)}</TableCell>
+                            <TableCell>{exp.payPeriodEnd}</TableCell>
+                            <TableCell>{exp.employeeIds?.length || 0}</TableCell>
+                            <TableCell>{exp.totalOrdinaryHours || 0}</TableCell>
+                            <TableCell>
+                              <Badge variant={exp.status === "completed" ? "default" : "destructive"}>
+                                {exp.status}
+                              </Badge>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  ) : (
+                    <p className="text-center text-muted-foreground py-4">No exports yet</p>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
           </TabsContent>
 
           <TabsContent value="overrides" className="mt-4">
@@ -812,6 +1049,80 @@ export default function PrincipalDashboard() {
               data-testid="button-confirm-override"
             >
               Confirm Override
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={xeroLinkDialogOpen} onOpenChange={setXeroLinkDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <LinkIcon className="w-5 h-5" />
+              Link Employee to Xero
+            </DialogTitle>
+            <DialogDescription>
+              Enter the Xero Employee ID for {selectedUser?.firstName} {selectedUser?.lastName}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="xero-employee-id">Xero Employee ID *</Label>
+              <Input
+                id="xero-employee-id"
+                type="text"
+                placeholder="Enter Xero Employee ID"
+                value={xeroEmployeeId}
+                onChange={(e) => setXeroEmployeeId(e.target.value)}
+                data-testid="input-xero-employee-id"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="employment-type">Employment Type</Label>
+              <Select value={employmentType} onValueChange={setEmploymentType}>
+                <SelectTrigger data-testid="select-employment-type">
+                  <SelectValue placeholder="Select employment type" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="FT">Full Time</SelectItem>
+                  <SelectItem value="PT">Part Time</SelectItem>
+                  <SelectItem value="Casual">Casual</SelectItem>
+                  <SelectItem value="Apprentice">Apprentice</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="pay-category">Pay Category</Label>
+              <Select value={payCategory} onValueChange={setPayCategory}>
+                <SelectTrigger data-testid="select-pay-category">
+                  <SelectValue placeholder="Select pay category" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="award">Award</SelectItem>
+                  <SelectItem value="custom">Custom</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setXeroLinkDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button 
+              onClick={() => {
+                if (selectedUser && xeroEmployeeId) {
+                  linkXeroMutation.mutate({
+                    userId: selectedUser.id,
+                    xeroEmployeeId,
+                    employmentType,
+                    payCategory,
+                  });
+                }
+              }}
+              disabled={!xeroEmployeeId.trim() || linkXeroMutation.isPending}
+              data-testid="button-confirm-xero-link"
+            >
+              Link to Xero
             </Button>
           </DialogFooter>
         </DialogContent>
