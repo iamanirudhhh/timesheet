@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -14,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
-import { Settings, LogOut, Save, Send, Calendar, Plus, Trash2, MapPin, Shield, Crown, History } from "lucide-react";
+import { Settings, LogOut, Save, Send, Calendar, Plus, Trash2, MapPin, Shield, Crown, History, AlertTriangle, Bell, X } from "lucide-react";
 import { Link } from "wouter";
 import { USER_ROLES } from "@shared/schema";
 import { SignaturePad } from "@/components/signature-pad";
@@ -110,10 +110,32 @@ function calculateHours(start: string, finish: string): number {
   return Math.round((diff / 60) * 100) / 100;
 }
 
+type Reminder = {
+  type: string;
+  message: string;
+  priority: string;
+  timesheetId?: string;
+};
+
+type RemindersData = {
+  missingWeeks: string[];
+  currentWeekStatus: string;
+  pendingEdits: number;
+  rejectedTimesheets: number;
+  nextDueDate: string;
+  reminders: Reminder[];
+};
+
 export default function TimesheetPage() {
   const { user } = useAuth();
   const { toast } = useToast();
   const [showSettings, setShowSettings] = useState(false);
+  const [dismissedReminders, setDismissedReminders] = useState<Set<string>>(new Set());
+
+  const { data: remindersData } = useQuery<RemindersData>({
+    queryKey: ["/api/timesheets/reminders"],
+    refetchInterval: 60000, // Refresh every minute
+  });
 
   const form = useForm<TimesheetFormValues>({
     resolver: zodResolver(timesheetFormSchema),
@@ -390,6 +412,45 @@ export default function TimesheetPage() {
       </header>
 
       <main className="container mx-auto px-4 py-6 max-w-4xl">
+        {remindersData && remindersData.reminders.length > 0 && (
+          <div className="mb-6 space-y-2" data-testid="reminder-banner">
+            {remindersData.reminders
+              .filter(r => !dismissedReminders.has(r.message))
+              .slice(0, 3)
+              .map((reminder, index) => (
+                <div 
+                  key={index} 
+                  className={`flex items-center justify-between p-3 rounded-lg border ${
+                    reminder.priority === 'high' 
+                      ? 'bg-destructive/10 border-destructive/20' 
+                      : 'bg-amber-500/10 border-amber-500/20'
+                  }`}
+                  data-testid={`reminder-${reminder.type}-${index}`}
+                >
+                  <div className="flex items-center gap-3">
+                    {reminder.priority === 'high' ? (
+                      <AlertTriangle className="w-5 h-5 text-destructive" />
+                    ) : (
+                      <Bell className="w-5 h-5 text-amber-500" />
+                    )}
+                    <span className="text-sm">{reminder.message}</span>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8"
+                    onClick={() => {
+                      setDismissedReminders(prev => new Set([...prev, reminder.message]));
+                    }}
+                    data-testid={`button-dismiss-reminder-${index}`}
+                  >
+                    <X className="w-4 h-4" />
+                  </Button>
+                </div>
+              ))}
+          </div>
+        )}
+
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
             {/* Header Info */}

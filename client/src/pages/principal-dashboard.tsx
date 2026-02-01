@@ -22,8 +22,12 @@ import {
   UserCog,
   History,
   Check,
-  X
+  X,
+  Zap,
+  Unlock,
+  RefreshCw
 } from "lucide-react";
+import { Textarea } from "@/components/ui/textarea";
 import { Link } from "wouter";
 import type { User, AuditLog, Permission } from "@shared/schema";
 import { USER_ROLES, PERMISSION_KEYS } from "@shared/schema";
@@ -91,6 +95,10 @@ export default function PrincipalDashboard() {
   const [roleDialogOpen, setRoleDialogOpen] = useState(false);
   const [permissionsDialogOpen, setPermissionsDialogOpen] = useState(false);
   const [newRole, setNewRole] = useState<string>("");
+  const [overrideDialogOpen, setOverrideDialogOpen] = useState(false);
+  const [overrideReason, setOverrideReason] = useState("");
+  const [selectedTimesheet, setSelectedTimesheet] = useState<any>(null);
+  const [overrideAction, setOverrideAction] = useState<string>("");
 
   const handleLogout = () => {
     window.location.href = "/api/auth/logout";
@@ -102,6 +110,10 @@ export default function PrincipalDashboard() {
 
   const { data: auditLogs = [], isLoading: logsLoading } = useQuery<AuditLog[]>({
     queryKey: ["/api/admin/audit-logs"],
+  });
+
+  const { data: allTimesheets = [], isLoading: timesheetsLoading } = useQuery<any[]>({
+    queryKey: ["/api/admin/timesheets"],
   });
 
   const { data: userPermissions = [] } = useQuery<Permission[]>({
@@ -161,6 +173,69 @@ export default function PrincipalDashboard() {
       toast({ title: "Error", description: "Failed to revoke permission.", variant: "destructive" });
     },
   });
+
+  const forceApproveMutation = useMutation({
+    mutationFn: async ({ timesheetId, reason }: { timesheetId: string; reason: string }) => {
+      return apiRequest("POST", `/api/principal/timesheets/${timesheetId}/force-approve`, { reason });
+    },
+    onSuccess: () => {
+      toast({ title: "Force Approved", description: "Timesheet has been force approved." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/timesheets"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
+      setOverrideDialogOpen(false);
+      setOverrideReason("");
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to force approve timesheet.", variant: "destructive" });
+    },
+  });
+
+  const forceUnlockMutation = useMutation({
+    mutationFn: async ({ timesheetId, reason }: { timesheetId: string; reason: string }) => {
+      return apiRequest("POST", `/api/principal/timesheets/${timesheetId}/force-unlock`, { reason });
+    },
+    onSuccess: () => {
+      toast({ title: "Force Unlocked", description: "Timesheet has been force unlocked." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/timesheets"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
+      setOverrideDialogOpen(false);
+      setOverrideReason("");
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to force unlock timesheet.", variant: "destructive" });
+    },
+  });
+
+  const resetUserMutation = useMutation({
+    mutationFn: async ({ userId, reason }: { userId: string; reason: string }) => {
+      return apiRequest("POST", `/api/principal/users/${userId}/reset`, { reason });
+    },
+    onSuccess: () => {
+      toast({ title: "User Reset", description: "User has been reset to default employee state." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/users"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
+      setOverrideDialogOpen(false);
+      setOverrideReason("");
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to reset user.", variant: "destructive" });
+    },
+  });
+
+  const handleOverrideAction = () => {
+    if (!overrideReason.trim()) {
+      toast({ title: "Error", description: "Reason is required for override actions.", variant: "destructive" });
+      return;
+    }
+    
+    if (overrideAction === 'force-approve' && selectedTimesheet) {
+      forceApproveMutation.mutate({ timesheetId: selectedTimesheet.id, reason: overrideReason });
+    } else if (overrideAction === 'force-unlock' && selectedTimesheet) {
+      forceUnlockMutation.mutate({ timesheetId: selectedTimesheet.id, reason: overrideReason });
+    } else if (overrideAction === 'reset-user' && selectedUser) {
+      resetUserMutation.mutate({ userId: selectedUser.id, reason: overrideReason });
+    }
+  };
 
   const formatDate = (date: string | Date | null) => {
     if (!date) return "-";
@@ -229,14 +304,18 @@ export default function PrincipalDashboard() {
 
       <main className="max-w-7xl mx-auto p-4 space-y-6">
         <Tabs defaultValue="users" className="w-full">
-          <TabsList className="grid w-full grid-cols-3">
+          <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="users" data-testid="tab-users">
               <Users className="w-4 h-4 mr-2" />
-              User Management
+              Users
             </TabsTrigger>
             <TabsTrigger value="permissions" data-testid="tab-permissions">
               <Shield className="w-4 h-4 mr-2" />
               Permissions
+            </TabsTrigger>
+            <TabsTrigger value="overrides" data-testid="tab-overrides">
+              <Zap className="w-4 h-4 mr-2" />
+              Overrides
             </TabsTrigger>
             <TabsTrigger value="audit" data-testid="tab-audit">
               <History className="w-4 h-4 mr-2" />
@@ -357,6 +436,141 @@ export default function PrincipalDashboard() {
                 </p>
               </CardContent>
             </Card>
+          </TabsContent>
+
+          <TabsContent value="overrides" className="mt-4">
+            <div className="grid gap-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Zap className="w-5 h-5 text-amber-500" />
+                    Force Approve Timesheets
+                  </CardTitle>
+                  <CardDescription>Approve timesheets bypassing normal workflow (requires reason)</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {timesheetsLoading ? (
+                    <p className="text-center py-4 text-muted-foreground">Loading...</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {allTimesheets
+                        .filter((ts: any) => ts.status !== 'approved')
+                        .slice(0, 10)
+                        .map((ts: any) => (
+                          <div key={ts.id} className="flex items-center justify-between p-3 border rounded-lg">
+                            <div>
+                              <p className="font-medium">{ts.employeeName}</p>
+                              <p className="text-xs text-muted-foreground">
+                                Week ending {formatDate(ts.weekEnding)} - {ts.status}
+                              </p>
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setSelectedTimesheet(ts);
+                                setOverrideAction('force-approve');
+                                setOverrideDialogOpen(true);
+                              }}
+                              data-testid={`button-force-approve-${ts.id}`}
+                            >
+                              <Zap className="w-4 h-4 mr-1" />
+                              Force Approve
+                            </Button>
+                          </div>
+                        ))}
+                      {allTimesheets.filter((ts: any) => ts.status !== 'approved').length === 0 && (
+                        <p className="text-center py-4 text-muted-foreground">No timesheets pending approval</p>
+                      )}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Unlock className="w-5 h-5 text-blue-500" />
+                    Force Unlock Timesheets
+                  </CardTitle>
+                  <CardDescription>Unlock locked timesheets for editing (requires reason)</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="space-y-2">
+                    {allTimesheets
+                      .filter((ts: any) => ts.isLocked)
+                      .map((ts: any) => (
+                        <div key={ts.id} className="flex items-center justify-between p-3 border rounded-lg">
+                          <div>
+                            <p className="font-medium">{ts.employeeName}</p>
+                            <p className="text-xs text-muted-foreground">
+                              Week ending {formatDate(ts.weekEnding)}
+                            </p>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setSelectedTimesheet(ts);
+                              setOverrideAction('force-unlock');
+                              setOverrideDialogOpen(true);
+                            }}
+                            data-testid={`button-force-unlock-${ts.id}`}
+                          >
+                            <Unlock className="w-4 h-4 mr-1" />
+                            Force Unlock
+                          </Button>
+                        </div>
+                      ))}
+                    {allTimesheets.filter((ts: any) => ts.isLocked).length === 0 && (
+                      <p className="text-center py-4 text-muted-foreground">No locked timesheets</p>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <RefreshCw className="w-5 h-5 text-red-500" />
+                    Reset Users
+                  </CardTitle>
+                  <CardDescription>Reset user to default employee state and remove all permissions (requires reason)</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="space-y-2">
+                    {allUsers
+                      .filter((u: any) => u.role !== USER_ROLES.USER || !u.isActive)
+                      .map((u: any) => (
+                        <div key={u.id} className="flex items-center justify-between p-3 border rounded-lg">
+                          <div>
+                            <p className="font-medium">{u.firstName} {u.lastName}</p>
+                            <p className="text-xs text-muted-foreground">
+                              {USER_ROLE_LABELS[u.role]} - {u.isActive ? 'Active' : 'Disabled'}
+                            </p>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            onClick={() => {
+                              setSelectedUser(u);
+                              setOverrideAction('reset-user');
+                              setOverrideDialogOpen(true);
+                            }}
+                            data-testid={`button-reset-user-${u.id}`}
+                          >
+                            <RefreshCw className="w-4 h-4 mr-1" />
+                            Reset
+                          </Button>
+                        </div>
+                      ))}
+                    {allUsers.filter((u: any) => u.role !== USER_ROLES.USER || !u.isActive).length === 0 && (
+                      <p className="text-center py-4 text-muted-foreground">No users require reset</p>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
           </TabsContent>
 
           <TabsContent value="audit" className="mt-4">
@@ -537,6 +751,67 @@ export default function PrincipalDashboard() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setPermissionsDialogOpen(false)}>
               Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={overrideDialogOpen} onOpenChange={setOverrideDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertCircle className="w-5 h-5 text-amber-500" />
+              {overrideAction === 'force-approve' && 'Force Approve Timesheet'}
+              {overrideAction === 'force-unlock' && 'Force Unlock Timesheet'}
+              {overrideAction === 'reset-user' && 'Reset User'}
+            </DialogTitle>
+            <DialogDescription>
+              This action requires a documented reason for audit purposes.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            {overrideAction !== 'reset-user' && selectedTimesheet && (
+              <div className="p-3 bg-muted rounded-lg">
+                <p className="font-medium">{selectedTimesheet.employeeName}</p>
+                <p className="text-sm text-muted-foreground">
+                  Week ending {formatDate(selectedTimesheet.weekEnding)}
+                </p>
+              </div>
+            )}
+            {overrideAction === 'reset-user' && selectedUser && (
+              <div className="p-3 bg-muted rounded-lg">
+                <p className="font-medium">{selectedUser.firstName} {selectedUser.lastName}</p>
+                <p className="text-sm text-muted-foreground">
+                  Current role: {USER_ROLE_LABELS[selectedUser.role]}
+                </p>
+              </div>
+            )}
+            <div className="space-y-2">
+              <Label htmlFor="override-reason">Reason (Required)</Label>
+              <Textarea
+                id="override-reason"
+                placeholder="Provide a detailed reason for this override action..."
+                value={overrideReason}
+                onChange={(e) => setOverrideReason(e.target.value)}
+                className="min-h-[100px]"
+                data-testid="input-override-reason"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => {
+              setOverrideDialogOpen(false);
+              setOverrideReason("");
+            }}>
+              Cancel
+            </Button>
+            <Button 
+              variant="destructive"
+              onClick={handleOverrideAction}
+              disabled={!overrideReason.trim() || forceApproveMutation.isPending || forceUnlockMutation.isPending || resetUserMutation.isPending}
+              data-testid="button-confirm-override"
+            >
+              Confirm Override
             </Button>
           </DialogFooter>
         </DialogContent>

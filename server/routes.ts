@@ -292,6 +292,82 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Get timesheet reminders - missing/overdue timesheets
+  app.get('/api/timesheets/reminders', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const timesheets = await storage.getTimesheetsByUser(userId);
+      
+      const now = new Date();
+      const currentWeekEnd = new Date(now);
+      // Get next Sunday
+      currentWeekEnd.setDate(currentWeekEnd.getDate() + (7 - currentWeekEnd.getDay()));
+      currentWeekEnd.setHours(0, 0, 0, 0);
+      
+      // Get last 4 weeks of week-ending dates
+      const weeksToCheck = [];
+      for (let i = 0; i < 4; i++) {
+        const weekEnd = new Date(currentWeekEnd);
+        weekEnd.setDate(weekEnd.getDate() - (i * 7));
+        weeksToCheck.push(weekEnd.toISOString().split('T')[0]);
+      }
+      
+      // Check which weeks have submitted/approved timesheets
+      const submittedWeeks = new Set(
+        timesheets
+          .filter((ts: any) => ts.status === 'submitted' || ts.status === 'approved')
+          .map((ts: any) => ts.weekEnding?.split('T')[0])
+      );
+      
+      const missingWeeks = weeksToCheck.filter(week => !submittedWeeks.has(week));
+      
+      // Get current week's timesheet status
+      const currentWeekTimesheet = timesheets.find(
+        (ts: any) => ts.weekEnding?.split('T')[0] === weeksToCheck[0]
+      );
+      
+      // Check for pending edit approvals
+      const pendingEdits = timesheets.filter(
+        (ts: any) => ts.status === 'pending_edit_approval'
+      );
+      
+      // Check for rejected timesheets needing resubmission
+      const rejectedTimesheets = timesheets.filter(
+        (ts: any) => ts.status === 'rejected'
+      );
+      
+      res.json({
+        missingWeeks: missingWeeks.slice(1), // Exclude current week
+        currentWeekStatus: currentWeekTimesheet?.status || 'not_started',
+        pendingEdits: pendingEdits.length,
+        rejectedTimesheets: rejectedTimesheets.length,
+        nextDueDate: weeksToCheck[0],
+        reminders: [
+          ...missingWeeks.slice(1).map(week => ({
+            type: 'missing',
+            message: `Timesheet for week ending ${week} has not been submitted`,
+            priority: 'high',
+          })),
+          ...pendingEdits.map(ts => ({
+            type: 'pending_edit',
+            message: `Management has requested changes to your timesheet for week ending ${ts.weekEnding?.split('T')[0]}`,
+            priority: 'medium',
+            timesheetId: ts.id,
+          })),
+          ...rejectedTimesheets.map(ts => ({
+            type: 'rejected',
+            message: `Your timesheet for week ending ${ts.weekEnding?.split('T')[0]} was rejected and needs resubmission`,
+            priority: 'high',
+            timesheetId: ts.id,
+          })),
+        ],
+      });
+    } catch (error) {
+      console.error("Error fetching reminders:", error);
+      res.status(500).json({ message: "Failed to fetch reminders" });
+    }
+  });
+
   // Get user employment summary/stats
   app.get('/api/users/:id/employment-summary', isAuthenticated, async (req: any, res) => {
     try {
@@ -1005,6 +1081,203 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error locking/unlocking timesheet:", error);
       res.status(500).json({ message: "Failed to lock/unlock timesheet" });
+    }
+  });
+
+  // ============= PRINCIPAL ADMIN OVERRIDE ROUTES =============
+  
+  // Principal force approve timesheet (bypasses normal workflow)
+  app.post('/api/principal/timesheets/:id/force-approve', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const timesheetId = req.params.id;
+      const { reason } = req.body;
+      const actorId = req.user.claims.sub;
+
+      if (!reason) {
+        return res.status(400).json({ message: "Reason is required for force approval" });
+      }
+
+      const timesheet = await storage.getTimesheetById(timesheetId);
+      if (!timesheet) {
+        return res.status(404).json({ message: "Timesheet not found" });
+      }
+
+      const updatedTimesheet = await storage.updateTimesheet(timesheetId, {
+        status: TIMESHEET_STATUS.APPROVED,
+        approvedBy: actorId,
+        approvedAt: new Date(),
+        pendingEditBy: null,
+        pendingEditData: null,
+        pendingEditReason: null,
+      } as any);
+
+      await storage.createAuditLog({
+        userId: actorId,
+        timesheetId,
+        targetUserId: timesheet.userId,
+        action: 'PRINCIPAL_FORCE_APPROVE',
+        details: { reason, originalStatus: timesheet.status },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json(updatedTimesheet);
+    } catch (error) {
+      console.error("Error force approving timesheet:", error);
+      res.status(500).json({ message: "Failed to force approve timesheet" });
+    }
+  });
+
+  // Principal force unlock timesheet
+  app.post('/api/principal/timesheets/:id/force-unlock', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const timesheetId = req.params.id;
+      const { reason } = req.body;
+      const actorId = req.user.claims.sub;
+
+      if (!reason) {
+        return res.status(400).json({ message: "Reason is required for force unlock" });
+      }
+
+      const timesheet = await storage.getTimesheetById(timesheetId);
+      if (!timesheet) {
+        return res.status(404).json({ message: "Timesheet not found" });
+      }
+
+      const updatedTimesheet = await storage.updateTimesheet(timesheetId, {
+        isLocked: false,
+        lockedBy: null,
+        lockedAt: null,
+      } as any);
+
+      await storage.createAuditLog({
+        userId: actorId,
+        timesheetId,
+        targetUserId: timesheet.userId,
+        action: 'PRINCIPAL_FORCE_UNLOCK',
+        details: { reason, wasLockedBy: timesheet.lockedBy },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json(updatedTimesheet);
+    } catch (error) {
+      console.error("Error force unlocking timesheet:", error);
+      res.status(500).json({ message: "Failed to force unlock timesheet" });
+    }
+  });
+
+  // Principal override timesheet values (direct edit without user approval)
+  app.post('/api/principal/timesheets/:id/override', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const timesheetId = req.params.id;
+      const { changes, reason } = req.body;
+      const actorId = req.user.claims.sub;
+
+      if (!changes || !reason) {
+        return res.status(400).json({ message: "Changes and reason are required" });
+      }
+
+      const timesheet = await storage.getTimesheetById(timesheetId);
+      if (!timesheet) {
+        return res.status(404).json({ message: "Timesheet not found" });
+      }
+
+      // Store previous values
+      const previousValues = {
+        monday: timesheet.monday,
+        tuesday: timesheet.tuesday,
+        wednesday: timesheet.wednesday,
+        thursday: timesheet.thursday,
+        friday: timesheet.friday,
+        saturday: timesheet.saturday,
+        sunday: timesheet.sunday,
+        totalHours: timesheet.totalHours,
+        overtimeR1: timesheet.overtimeR1,
+        overtimeR2: timesheet.overtimeR2,
+        sickLeave: timesheet.sickLeave,
+        rdo: timesheet.rdo,
+        annualLeave: timesheet.annualLeave,
+        totalKilometers: timesheet.totalKilometers,
+      };
+
+      // Append to edit history
+      const editHistory = Array.isArray(timesheet.editHistory) ? [...timesheet.editHistory] : [];
+      editHistory.push({
+        editedBy: actorId,
+        editedAt: new Date().toISOString(),
+        reason,
+        previousValues,
+        newValues: changes,
+        type: 'principal_override',
+      });
+
+      const updatedTimesheet = await storage.updateTimesheet(timesheetId, {
+        ...changes,
+        editHistory,
+        originalData: timesheet.originalData || previousValues,
+      } as any);
+
+      await storage.createAuditLog({
+        userId: actorId,
+        timesheetId,
+        targetUserId: timesheet.userId,
+        action: 'PRINCIPAL_OVERRIDE_EDIT',
+        details: { reason },
+        previousValue: previousValues,
+        newValue: changes,
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json(updatedTimesheet);
+    } catch (error) {
+      console.error("Error overriding timesheet:", error);
+      res.status(500).json({ message: "Failed to override timesheet" });
+    }
+  });
+
+  // Principal reset user status
+  app.post('/api/principal/users/:id/reset', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const targetUserId = req.params.id;
+      const { reason } = req.body;
+      const actorId = req.user.claims.sub;
+
+      if (!reason) {
+        return res.status(400).json({ message: "Reason is required" });
+      }
+
+      const targetUser = await storage.getUser(targetUserId);
+      if (!targetUser) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      // Reset user to default employee state
+      const updatedUser = await storage.updateUser(targetUserId, {
+        role: USER_ROLES.EMPLOYEE,
+        isActive: true,
+      });
+
+      // Delete all custom permissions
+      const permissions = await storage.getPermissionsByUser(targetUserId);
+      for (const perm of permissions) {
+        await storage.deletePermission(perm.id);
+      }
+
+      await storage.createAuditLog({
+        userId: actorId,
+        targetUserId,
+        action: 'PRINCIPAL_USER_RESET',
+        details: { reason, previousRole: targetUser.role, previousActive: targetUser.isActive },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json(updatedUser);
+    } catch (error) {
+      console.error("Error resetting user:", error);
+      res.status(500).json({ message: "Failed to reset user" });
     }
   });
 
