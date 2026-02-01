@@ -2,24 +2,46 @@ import {
   users,
   timesheets,
   settings,
+  permissions,
+  auditLogs,
   type User,
   type UpsertUser,
   type Timesheet,
   type InsertTimesheet,
   type Settings,
   type InsertSettings,
+  type Permission,
+  type InsertPermission,
+  type AuditLog,
+  type InsertAuditLog,
+  USER_ROLES,
+  PERMISSION_KEYS,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq } from "drizzle-orm";
+import { eq, and, desc, inArray, sql } from "drizzle-orm";
 
 export interface IStorage {
   // User operations - Required for Replit Auth
   getUser(id: string): Promise<User | undefined>;
   upsertUser(user: UpsertUser): Promise<User>;
+  getAllUsers(): Promise<User[]>;
+  updateUser(id: string, data: Partial<UpsertUser>): Promise<User>;
+  
+  // Permission operations
+  getUserPermissions(userId: string): Promise<Permission[]>;
+  grantPermission(userId: string, permission: string, grantedBy: string): Promise<Permission>;
+  revokePermission(userId: string, permission: string): Promise<void>;
+  hasPermission(userId: string, permission: string): Promise<boolean>;
+  
+  // Audit log operations
+  createAuditLog(log: InsertAuditLog): Promise<AuditLog>;
+  getAuditLogs(options?: { userId?: string; timesheetId?: string; limit?: number }): Promise<AuditLog[]>;
   
   // Timesheet operations
   createTimesheet(timesheet: InsertTimesheet): Promise<Timesheet>;
   getTimesheetsByUser(userId: string): Promise<Timesheet[]>;
+  getAllTimesheets(options?: { status?: string; limit?: number }): Promise<Timesheet[]>;
+  getPendingApprovalTimesheets(): Promise<Timesheet[]>;
   getTimesheetById(id: string): Promise<Timesheet | undefined>;
   updateTimesheet(id: string, timesheet: Partial<InsertTimesheet>): Promise<Timesheet>;
   
@@ -50,6 +72,110 @@ export class DatabaseStorage implements IStorage {
     return user;
   }
 
+  async getAllUsers(): Promise<User[]> {
+    return await db.select().from(users).orderBy(users.lastName, users.firstName);
+  }
+
+  async updateUser(id: string, data: Partial<UpsertUser>): Promise<User> {
+    const [user] = await db
+      .update(users)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(users.id, id))
+      .returning();
+    return user;
+  }
+
+  // Permission operations
+  async getUserPermissions(userId: string): Promise<Permission[]> {
+    return await db
+      .select()
+      .from(permissions)
+      .where(and(eq(permissions.userId, userId), eq(permissions.granted, true)));
+  }
+
+  async grantPermission(userId: string, permission: string, grantedBy: string): Promise<Permission> {
+    // First try to find existing permission
+    const [existing] = await db
+      .select()
+      .from(permissions)
+      .where(and(eq(permissions.userId, userId), eq(permissions.permission, permission)));
+
+    if (existing) {
+      // Update existing
+      const [updated] = await db
+        .update(permissions)
+        .set({ granted: true, grantedBy, grantedAt: new Date() })
+        .where(eq(permissions.id, existing.id))
+        .returning();
+      return updated;
+    }
+
+    // Create new
+    const [perm] = await db
+      .insert(permissions)
+      .values({ userId, permission, granted: true, grantedBy })
+      .returning();
+    return perm;
+  }
+
+  async revokePermission(userId: string, permission: string): Promise<void> {
+    await db
+      .update(permissions)
+      .set({ granted: false })
+      .where(and(eq(permissions.userId, userId), eq(permissions.permission, permission)));
+  }
+
+  async hasPermission(userId: string, permission: string): Promise<boolean> {
+    // First check if user is principal admin - they have all permissions
+    const user = await this.getUser(userId);
+    if (user?.role === USER_ROLES.PRINCIPAL) {
+      return true;
+    }
+
+    // Check explicit permission
+    const [perm] = await db
+      .select()
+      .from(permissions)
+      .where(and(
+        eq(permissions.userId, userId),
+        eq(permissions.permission, permission),
+        eq(permissions.granted, true)
+      ));
+    
+    return !!perm;
+  }
+
+  // Audit log operations
+  async createAuditLog(log: InsertAuditLog): Promise<AuditLog> {
+    const [auditLog] = await db
+      .insert(auditLogs)
+      .values(log)
+      .returning();
+    return auditLog;
+  }
+
+  async getAuditLogs(options?: { userId?: string; timesheetId?: string; limit?: number }): Promise<AuditLog[]> {
+    let query = db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt));
+    
+    const conditions = [];
+    if (options?.userId) {
+      conditions.push(eq(auditLogs.userId, options.userId));
+    }
+    if (options?.timesheetId) {
+      conditions.push(eq(auditLogs.timesheetId, options.timesheetId));
+    }
+    
+    if (conditions.length > 0) {
+      query = query.where(and(...conditions)) as any;
+    }
+    
+    if (options?.limit) {
+      query = query.limit(options.limit) as any;
+    }
+    
+    return await query;
+  }
+
   // Timesheet operations
   async createTimesheet(timesheetData: InsertTimesheet): Promise<Timesheet> {
     const [timesheet] = await db
@@ -63,7 +189,30 @@ export class DatabaseStorage implements IStorage {
     return await db
       .select()
       .from(timesheets)
-      .where(eq(timesheets.userId, userId));
+      .where(eq(timesheets.userId, userId))
+      .orderBy(desc(timesheets.weekEnding));
+  }
+
+  async getAllTimesheets(options?: { status?: string; limit?: number }): Promise<Timesheet[]> {
+    let query = db.select().from(timesheets).orderBy(desc(timesheets.weekEnding));
+    
+    if (options?.status) {
+      query = query.where(eq(timesheets.status, options.status)) as any;
+    }
+    
+    if (options?.limit) {
+      query = query.limit(options.limit) as any;
+    }
+    
+    return await query;
+  }
+
+  async getPendingApprovalTimesheets(): Promise<Timesheet[]> {
+    return await db
+      .select()
+      .from(timesheets)
+      .where(eq(timesheets.status, 'submitted'))
+      .orderBy(desc(timesheets.submittedAt));
   }
 
   async getTimesheetById(id: string): Promise<Timesheet | undefined> {

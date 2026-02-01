@@ -14,7 +14,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
-import { Settings, LogOut, Save, Send, Calendar, Plus, Trash2, MapPin } from "lucide-react";
+import { Settings, LogOut, Save, Send, Calendar, Plus, Trash2, MapPin, Shield, Crown, History } from "lucide-react";
+import { Link } from "wouter";
+import { USER_ROLES } from "@shared/schema";
 import { SignaturePad } from "@/components/signature-pad";
 import { FileAttachments, type Attachment } from "@/components/file-attachments";
 import type { DailyEntry } from "@shared/schema";
@@ -70,6 +72,7 @@ const timesheetFormSchema = z.object({
     type: z.string(),
     uploadedAt: z.string(),
   })).optional(),
+  employeeDeclaration: z.boolean().optional(),
 });
 
 type TimesheetFormValues = z.infer<typeof timesheetFormSchema>;
@@ -133,6 +136,7 @@ export default function TimesheetPage() {
       productivity: '',
       totalKilometers: undefined,
       comments: '',
+      employeeDeclaration: false,
     },
   });
 
@@ -329,6 +333,30 @@ export default function TimesheetPage() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            {user?.role === USER_ROLES.PRINCIPAL && (
+              <Link href="/principal">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  data-testid="button-principal-dashboard"
+                  title="Principal Admin Console"
+                >
+                  <Crown className="w-4 h-4" />
+                </Button>
+              </Link>
+            )}
+            {(user?.role === USER_ROLES.ADMIN || user?.role === USER_ROLES.PRINCIPAL) && (
+              <Link href="/admin">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  data-testid="button-admin-dashboard"
+                  title="Admin Dashboard"
+                >
+                  <Shield className="w-4 h-4" />
+                </Button>
+              </Link>
+            )}
             {user?.isAdmin === 1 && (
               <Button
                 variant="ghost"
@@ -863,6 +891,38 @@ export default function TimesheetPage() {
               </CardContent>
             </Card>
 
+            {/* Employee Declaration */}
+            <Card>
+              <CardContent className="pt-6">
+                <FormField
+                  control={form.control}
+                  name="employeeDeclaration"
+                  render={({ field }) => (
+                    <FormItem className="flex flex-row items-start space-x-3 space-y-0">
+                      <FormControl>
+                        <input
+                          type="checkbox"
+                          checked={field.value}
+                          onChange={field.onChange}
+                          className="mt-1 h-4 w-4 rounded border-gray-300"
+                          data-testid="checkbox-declaration"
+                        />
+                      </FormControl>
+                      <div className="space-y-1 leading-none">
+                        <FormLabel className="text-sm font-medium">
+                          Employee Declaration
+                        </FormLabel>
+                        <p className="text-xs text-muted-foreground">
+                          I declare that the information provided in this timesheet is true and accurate to the best of my knowledge. I understand that falsifying timesheet information may result in disciplinary action.
+                        </p>
+                      </div>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </CardContent>
+            </Card>
+
             {/* Action Buttons */}
             <div className="flex flex-col sm:flex-row gap-3 sticky bottom-0 bg-background/95 backdrop-blur py-4 border-t">
               <Button
@@ -878,7 +938,7 @@ export default function TimesheetPage() {
               </Button>
               <Button
                 type="submit"
-                disabled={submitMutation.isPending}
+                disabled={submitMutation.isPending || !form.watch('employeeDeclaration')}
                 className="flex-1"
                 data-testid="button-submit"
               >

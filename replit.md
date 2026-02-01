@@ -33,9 +33,10 @@ Preferred communication style: Simple, everyday language.
 - React Hook Form with Zod validation for form state
 - Custom hooks for authentication state (`useAuth`)
 
-**Routing**: Wouter for lightweight client-side routing with two main routes:
-- Landing page (unauthenticated)
-- Timesheet page (authenticated)
+**Routing**: Wouter for lightweight client-side routing with the following routes:
+- `/` - Landing page (unauthenticated) or Timesheet page (authenticated)
+- `/admin` - Admin Dashboard (admin/principal only)
+- `/principal` - Principal Admin Console (principal only)
 
 **Form Validation**: Zod schemas integrated with React Hook Form through `@hookform/resolvers`. Includes custom number coercion logic to handle empty strings and null values gracefully.
 
@@ -44,11 +45,34 @@ Preferred communication style: Simple, everyday language.
 **Framework**: Express.js server running on Node.js with TypeScript and ES modules.
 
 **API Design**: RESTful API with the following endpoints:
+
+*Authentication & User:*
 - `GET /api/auth/user` - Fetch authenticated user information
+
+*Timesheet Operations:*
 - `POST /api/timesheets/draft` - Save timesheet as draft
 - `POST /api/timesheets/submit` - Submit timesheet for approval
 - `GET /api/timesheets` - Retrieve user's timesheets
-- `POST /api/calculate-distance` - Calculate driving distance between two locations using Google Maps API
+- `GET /api/timesheets/:id` - Get single timesheet
+- `POST /api/timesheets/:id/edit-response` - User approves/rejects admin edits
+- `POST /api/calculate-distance` - Calculate driving distance using Google Maps API
+
+*Admin Operations (requires admin/principal role):*
+- `GET /api/admin/users` - Get all users
+- `PATCH /api/admin/users/:id/role` - Update user role (principal only)
+- `PATCH /api/admin/users/:id/status` - Enable/disable user
+- `GET /api/admin/timesheets` - Get all timesheets
+- `GET /api/admin/timesheets/pending` - Get pending approval timesheets
+- `POST /api/admin/timesheets/:id/approve` - Approve timesheet
+- `POST /api/admin/timesheets/:id/reject` - Reject timesheet with reason
+- `POST /api/admin/timesheets/:id/edit` - Request edit (requires user approval)
+- `POST /api/admin/timesheets/:id/lock` - Lock/unlock timesheet
+- `GET /api/admin/audit-logs` - View audit logs
+
+*Permission Operations (principal only):*
+- `GET /api/users/:id/permissions` - Get user permissions
+- `POST /api/admin/users/:id/permissions` - Grant permission
+- `DELETE /api/admin/users/:id/permissions/:permission` - Revoke permission
 
 **Authentication**: Replit Auth integration using OpenID Connect (OIDC) with Passport.js strategy. Session management includes:
 - PostgreSQL-backed session storage using `connect-pg-simple`
@@ -77,31 +101,62 @@ Preferred communication style: Simple, everyday language.
    - `sess` (JSONB for session data)
    - `expire` (timestamp with index)
 
-2. **Users Table** - Employee information
+2. **Users Table** - Employee information with role-based access
    - `id` (UUID primary key)
    - `email` (unique)
    - `firstName`, `lastName`
    - `profileImageUrl`
-   - `isAdmin` (integer flag: 0 = employee, 1 = admin)
+   - `role` (integer: 0 = Employee, 1 = Administrator, 2 = Principal Admin)
+   - `isAdmin` (legacy flag, kept for backwards compatibility)
+   - `isActive` (boolean for account status)
+   - `employmentStartDate`, `employmentEndDate`
    - Timestamps for created/updated
 
-3. **Timesheets Table** - Weekly timesheet records
+3. **Permissions Table** - Granular permissions for users
+   - `id` (UUID primary key)
+   - `userId` (foreign key to users)
+   - `permission` (permission key string)
+   - `granted` (boolean)
+   - `grantedBy` (foreign key to users)
+   - `grantedAt` (timestamp)
+
+4. **Audit Logs Table** - Complete action history
+   - `id` (UUID primary key)
+   - `userId` (who performed action)
+   - `targetUserId` (user affected, if applicable)
+   - `timesheetId` (timesheet affected, if applicable)
+   - `action` (action type)
+   - `details`, `previousValue`, `newValue` (JSONB)
+   - `ipAddress`, `userAgent`
+   - `createdAt` (timestamp)
+
+5. **Timesheets Table** - Weekly timesheet records with approval workflow
    - `id` (UUID primary key)
    - `userId` (foreign key to users)
    - `employeeName`, `weekEnding`
    - Daily entries (Monday-Sunday) stored as JSONB with structure:
      - start/finish times
      - calculated hours
-     - job number
+     - jobs array (multiple jobs per day with jobNo, location, kilometers)
      - comments
-     - travel hours
+     - totalKilometers (daily total)
      - leave type
-   - Aggregate fields: totalHours, overtime (R1/R2), leave types, totalTravel
-   - `status` (draft/submitted/approved)
+   - Aggregate fields: totalHours, overtime (R1/R2), leave types, totalKilometers
+   - `status` (draft/submitted/approved/rejected/pending_edit_approval/locked)
+   - Submission tracking: submittedAt, submittedIpAddress, submittedUserAgent, employeeDeclaration
+   - Approval tracking: approvedBy, approvedAt, rejectedBy, rejectedAt, rejectionReason
+   - Edit workflow: pendingEditBy, pendingEditData, pendingEditReason, editApprovedBy
+   - Original data preservation: originalData, editHistory (JSONB)
+   - Locking: isLocked, lockedBy, lockedAt
    - Timestamps
 
-4. **Settings Table** - Admin configuration
+6. **Settings Table** - Admin configuration
    - Key-value pairs for system settings
+
+**User Roles**:
+- **Employee (role=0)**: Submit timesheets, view own history, approve edits made by management
+- **Administrator (role=1)**: Review/approve/reject timesheets, manage users (limited), view workforce summaries
+- **Principal Admin (role=2)**: Full system control, permission management, audit logs, user role changes
 
 **Data Validation**: Dual-layer validation using Drizzle-Zod schemas that generate both TypeScript types and Zod validators from the database schema.
 
