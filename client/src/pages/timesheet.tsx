@@ -37,6 +37,7 @@ const jobEntrySchema = z.object({
 const dailyEntrySchema = z.object({
   start: z.string().optional(),
   finish: z.string().optional(),
+  lunchBreak: z.preprocess(toNumberOrUndefined, z.number().optional()),
   hours: z.preprocess(toNumberOrUndefined, z.number().optional()),
   jobs: z.array(jobEntrySchema).optional(),
   comments: z.string().optional(),
@@ -109,7 +110,7 @@ const LEAVE_TYPES = [
   { value: 'other', label: 'Other' },
 ];
 
-function calculateHours(start: string, finish: string): number {
+function calculateHours(start: string, finish: string, lunchBreak?: number): number {
   if (!start || !finish) return 0;
   
   const [startHour, startMin] = start.split(':').map(Number);
@@ -119,7 +120,13 @@ function calculateHours(start: string, finish: string): number {
   const finishMinutes = finishHour * 60 + finishMin;
   
   const diff = finishMinutes - startMinutes;
-  return Math.round((diff / 60) * 100) / 100;
+  const hoursWorked = diff / 60;
+  
+  // Subtract lunch break (in minutes, converted to hours)
+  const lunchHours = (lunchBreak || 0) / 60;
+  const netHours = hoursWorked - lunchHours;
+  
+  return Math.round(Math.max(0, netHours) * 100) / 100;
 }
 
 type Reminder = {
@@ -176,12 +183,12 @@ export default function TimesheetPage() {
 
   const watchedValues = form.watch();
 
-  // Auto-calculate hours when start/finish times change
+  // Auto-calculate hours when start/finish times or lunch break change
   useEffect(() => {
     DAYS.forEach((day) => {
       const entry = watchedValues[day];
       if (entry?.start && entry?.finish) {
-        const hours = calculateHours(entry.start, entry.finish);
+        const hours = calculateHours(entry.start, entry.finish, entry.lunchBreak);
         if (hours !== entry.hours) {
           form.setValue(`${day}.hours`, hours);
         }
@@ -560,6 +567,29 @@ export default function TimesheetPage() {
                             <FormLabel className="text-xs">Finish</FormLabel>
                             <FormControl>
                               <Input type="time" {...field} data-testid={`input-finish-${day}`} />
+                            </FormControl>
+                          </FormItem>
+                        )}
+                      />
+                      
+                      <FormField
+                        control={form.control}
+                        name={`${day}.lunchBreak`}
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel className="text-xs">Lunch (mins)</FormLabel>
+                            <FormControl>
+                              <Input 
+                                type="number" 
+                                min="0"
+                                max="120"
+                                step="5"
+                                placeholder="0"
+                                {...field}
+                                value={field.value ?? ''}
+                                onChange={(e) => field.onChange(e.target.value ? parseInt(e.target.value) : undefined)}
+                                data-testid={`input-lunch-${day}`}
+                              />
                             </FormControl>
                           </FormItem>
                         )}

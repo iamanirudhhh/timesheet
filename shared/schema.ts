@@ -354,6 +354,7 @@ export type JobEntry = z.infer<typeof jobEntrySchema>;
 export const dailyEntrySchema = z.object({
   start: z.string().optional(),
   finish: z.string().optional(),
+  lunchBreak: z.number().optional(), // Lunch break in minutes (unpaid)
   hours: z.number().optional(),
   jobs: z.array(jobEntrySchema).optional(), // Multiple jobs per day
   comments: z.string().optional(),
