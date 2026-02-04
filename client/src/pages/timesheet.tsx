@@ -667,11 +667,12 @@ export default function TimesheetPage() {
                               <div className="flex gap-1">
                                 <Input
                                   type="number"
-                                  step="0.1"
+                                  step="1"
+                                  min="0"
                                   value={job?.kilometers ?? ''}
                                   onChange={(e) => {
                                     const jobs = [...(form.getValues(`${day}.jobs`) || [])];
-                                    jobs[jobIndex] = { ...jobs[jobIndex], kilometers: e.target.value ? parseFloat(e.target.value) : undefined };
+                                    jobs[jobIndex] = { ...jobs[jobIndex], kilometers: e.target.value ? Math.round(parseInt(e.target.value)) : undefined };
                                     form.setValue(`${day}.jobs`, jobs);
                                     // Recalculate daily total
                                     const totalKm = jobs.reduce((sum, j) => sum + (j.kilometers || 0), 0);
@@ -719,7 +720,7 @@ export default function TimesheetPage() {
                         ))}
                         {(watchedValues[day]?.totalKilometers ?? 0) > 0 && (
                           <div className="text-xs text-muted-foreground text-right">
-                            Day Total: {watchedValues[day]?.totalKilometers?.toFixed(1)} km
+                            Day Total: {Math.round(watchedValues[day]?.totalKilometers || 0)} km
                           </div>
                         )}
                       </div>
