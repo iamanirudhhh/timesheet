@@ -1,0 +1,346 @@
+World-Class Software Test Program
+0) Non-Negotiable Test Principles
+
+Evidence-driven: every test must output proof:
+
+screenshot / video
+
+audit log entry ID
+
+exported PDF/CSV/email log
+
+database record checksum (where relevant)
+
+Trust boundaries tested: UI, API, database, scheduler, email service — all validated independently.
+
+Nothing “passes” until it passes in:
+
+Windows + Mac (desktop)
+
+iPhone + Android (mobile)
+
+poor internet + offline mode (if supported)
+
+1) Test Environments & Controls
+1.1 Environments
+
+DEV: fast iteration, unsafe data
+
+STAGING: production-like, UAT, performance, security testing
+
+PROD: live only
+
+Rules:
+
+☐ Separate databases and secrets for each environment
+
+☐ Immutable audit log store in STAGING/PROD
+
+☐ Version tagging (build number stamped into UI + exports)
+
+1.2 “Known Good” Test Dataset
+
+Seed:
+
+1 Principal Admin, 3 Admins (different permissions), 30 Users (apprentice/trades/foreman), 10 Clients
+
+50 projects (active + completed + retention due)
+
+1,000 historic timesheets and day works
+
+Variations in every state (draft/submitted/approved/rejected/invoiced)
+
+2) Permissions & Access Control Test Suite (The Crown Jewel)
+
+This is where “world-class” systems are won or lost.
+
+2.1 Permission Matrix Exhaustive Coverage
+
+For every permission, prove:
+
+UI control hidden/disabled
+
+API blocks action (403/unauthorised)
+
+Audit log captures attempt (who/when/what)
+
+Core permission groups:
+
+Accounts (create/disable/freeze/reset)
+
+Timesheets (submit/edit/approve/export/unlock)
+
+Day works (submit/edit/approve/link)
+
+Variations (create/submit/approve/client view/invoice lock)
+
+Retentions (configure schedules/release reminders)
+
+Invoices (create/track/remind/escalate/stop)
+
+Exports (PDF/CSV/email)
+
+Audit logs (view/export)
+
+Settings (reminder schedule, email recipients, declaration text)
+
+2.2 Bypass & Abuse Tests
+
+☐ Direct URL access to admin pages from a user account → blocked
+
+☐ API payload tampering (change user_id/project_id) → blocked
+
+☐ Replay submission requests → idempotent (no duplicates)
+
+☐ Privilege escalation attempts → blocked + logged
+
+Pass condition: you can’t “hack” the workflow by guessing URLs or altering payloads.
+
+3) Legally Defensible Workflow Tests
+3.1 Timesheet Workflow Proof
+
+☐ Draft → Submit (locks)
+
+☐ Submit creates immutable snapshot + declaration version
+
+☐ Submitted moves to Admin approval queue
+
+☐ Admin approval locks permanently
+
+☐ Editing requires employee approval (diff view)
+
+☐ Employee approval recorded + timesheet re-locked
+
+☐ Principal override requires reason + creates high-risk flag
+
+Legal evidence required per step:
+
+timestamp (Sydney time)
+
+actor identity
+
+device/browser signature
+
+IP (where possible)
+
+before/after values for edits
+
+approval chain preserved forever
+
+3.2 Day Work Sheet Proof-of-Work
+
+☐ Attach photos, plant, notes, hours
+
+☐ Site rep signature optional/required toggle
+
+☐ Day works cross-check timesheets (mismatch flagging)
+
+☐ Records become immutable on submission
+
+3.3 Variation Order Dispute-Proofing
+
+☐ Variation links to day works and timesheets
+
+☐ Versioning: any edit increments version
+
+☐ Client approves specific version only
+
+☐ Approval captured with identity + timestamp + device
+
+☐ “No approval, no invoice” rule enforced (unless principal override)
+
+☐ Approved variation becomes exportable/invoiceable
+
+4) Data Integrity & Accounting Controls
+
+This prevents wage disputes and “system says one thing, export says another”.
+
+4.1 Reconciliation Tests
+
+For random sample of 100 records:
+
+☐ UI totals = database totals = export totals
+
+☐ Overtime and leave totals reconcile weekly/monthly/yearly
+
+☐ Employee lifetime totals correct after backdated corrections
+
+4.2 Edge Cases
+
+☐ DST change (Sydney) does not shift due dates/reminders incorrectly
+
+☐ Week boundaries (Sun 11:59pm) captured correctly
+
+☐ Employee changes employment type mid-year (casual→FT)
+
+☐ Terminated employee retains records (admin-only access)
+
+5) Export & Distribution “Zero Mistakes” Suite
+
+Exports are where liability happens.
+
+5.1 Export Gatekeeping
+
+Export MUST fail if:
+
+☐ Not admin-approved
+
+☐ Edited but employee not approved
+
+☐ Missing pay mapping (if using Xero integration later)
+
+☐ Payroll period locked
+
+☐ Unlinked employee ID
+
+5.2 Export Proof
+
+☐ Combined PDF for 200 staff generated successfully
+
+☐ Export logs capture:
+
+who exported
+
+what was exported
+
+when
+
+recipients emailed
+
+checksum/hash for integrity (optional but elite)
+
+5.3 Email Engine Tests
+
+☐ Bounce handling logged
+
+☐ Duplicate prevention (same export not emailed twice)
+
+☐ Reminders stop on payment/approval/submission
+
+6) Automation & Scheduler Torture Tests
+
+Reminder engines are classic failure points.
+
+☐ Reminders send exactly at scheduled time (Sydney)
+
+☐ No duplicates after restart
+
+☐ Idempotent job execution
+
+☐ Escalation rules fire correctly (user → admin → owner)
+
+☐ Admin-only changes to schedules enforced
+
+☐ “Stop reminders once submitted/paid” immediate
+
+7) Performance, Load & Stress Testing
+
+Your system must survive peak events: Friday 4–6pm timesheet rush.
+
+7.1 Load Targets (world-class baselines)
+
+500 users concurrent
+
+10,000 users in database
+
+1,000 submissions in 15 minutes
+
+200 combined PDF export under 2–5 minutes (depending on infra)
+
+7.2 What to measure
+
+response time p95 and p99
+
+error rates
+
+queue lag
+
+export duration
+
+reminder job backlog
+
+Pass condition: no lost submissions, no duplicates, and system remains usable.
+
+8) Reliability, Recovery & “Chaos” Testing
+
+This is what separates elite software from “it usually works”.
+
+8.1 Failure Tests
+
+☐ Database unavailable for 60 seconds → graceful errors, no corruption
+
+☐ Email provider down → retries + logs + admin alerts
+
+☐ Replit container restart during submission → no duplicates, no loss
+
+☐ Partial export failure → safe rollback, no partial emailing
+
+8.2 Backup & Restore (MUST PROVE)
+
+☐ Automated backups daily
+
+☐ Restore test monthly (in staging)
+
+☐ Random record sampling after restore matches expected
+
+☐ Disaster recovery runbook exists (step-by-step)
+
+If you haven’t restored successfully, you don’t have backups.
+
+9) Security “Best in Class” Test Suite
+
+☐ OWASP Top 10 coverage (injection, auth, access control, CSRF)
+
+☐ Encryption at rest + in transit verification
+
+☐ Secrets management (no keys in code)
+
+☐ Audit log tamper resistance
+
+☐ Pen test style scenarios (privilege escalation, IDOR, replay)
+
+10) UX, Accessibility & Mobile Reality Tests
+
+Construction staff don’t tolerate friction.
+
+☐ 60-second timesheet submission test (new user)
+
+☐ One-thumb mobile navigation test
+
+☐ Offline capture test (if supported)
+
+☐ Accessibility basics (font sizes, contrast, keyboard nav)
+
+☐ Error messages are human and actionable
+
+11) Compliance & Legal Commissioning Pack
+
+Before “go-live” you produce:
+
+✅ Test Evidence Report (PDF)
+
+✅ Audit Log Sample Pack
+
+✅ Export Sample Pack (PDF/CSV)
+
+✅ Change Control Policy
+
+✅ Data Retention Policy (how long records kept)
+
+✅ Access control policy (roles + permissions)
+
+This is what makes it “best in the world” for disputes.
+
+12) Go-Live Acceptance Criteria
+
+Your system is “commissioned” only when:
+
+☐ 100% critical tests pass (RBAC, approvals, exports, audit logs)
+
+☐ 95% non-critical tests pass
+
+☐ Restore test completed successfully
+
+☐ Week 1 parallel run matches current process (no payroll variance)
+
+☐ Owner signs off on evidence pack

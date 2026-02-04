@@ -42,7 +42,19 @@ const dailyEntrySchema = z.object({
   comments: z.string().optional(),
   totalKilometers: z.preprocess(toNumberOrUndefined, z.number().optional()),
   leaveType: z.enum(['none', 'sick', 'annual', 'personal', 'rdo', 'other']).optional(),
-});
+}).refine(
+  (data) => {
+    // If leave type is 'other', comments are required
+    if (data.leaveType === 'other') {
+      return data.comments && data.comments.trim().length > 0;
+    }
+    return true;
+  },
+  {
+    message: "Description is required when 'Other' leave type is selected",
+    path: ['comments'],
+  }
+);
 
 const timesheetFormSchema = z.object({
   employeeName: z.string().min(1, "Name is required"),
@@ -685,14 +697,27 @@ export default function TimesheetPage() {
                       <FormField
                         control={form.control}
                         name={`${day}.comments`}
-                        render={({ field }) => (
-                          <FormItem className="md:col-span-3">
-                            <FormLabel className="text-xs">Comments</FormLabel>
-                            <FormControl>
-                              <Input {...field} data-testid={`input-comments-${day}`} />
-                            </FormControl>
-                          </FormItem>
-                        )}
+                        render={({ field }) => {
+                          const leaveType = form.watch(`${day}.leaveType`);
+                          const isOtherLeave = leaveType === 'other';
+                          return (
+                            <FormItem className="md:col-span-3">
+                              <FormLabel className="text-xs">
+                                {isOtherLeave ? 'Description (Required)' : 'Comments'}
+                                {isOtherLeave && <span className="text-destructive ml-1">*</span>}
+                              </FormLabel>
+                              <FormControl>
+                                <Input 
+                                  {...field} 
+                                  data-testid={`input-comments-${day}`}
+                                  placeholder={isOtherLeave ? "Please describe the leave type..." : ""}
+                                  className={isOtherLeave && !field.value?.trim() ? "border-destructive" : ""}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          );
+                        }}
                       />
                     </div>
                     {day !== 'sunday' && <Separator />}
