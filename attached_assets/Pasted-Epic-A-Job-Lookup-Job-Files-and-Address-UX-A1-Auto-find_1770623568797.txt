@@ -1,0 +1,351 @@
+Epic A — Job Lookup, Job Files, and Address UX
+A1. Auto-find Job No from Address (only if it exists)
+
+Task
+
+When a user enters or selects an address, search the Jobs table for an exact or normalised match.
+
+Logic
+
+If a match is found → auto-fill the Job No (read-only or editable with override).
+
+If no match is found → Job No remains blank (no auto-creation).
+
+Acceptance Criteria
+
+Address matching uses normalisation (case-insensitive, trimmed spaces, consistent abbreviations if implemented).
+
+If multiple matches exist, the user is prompted to select the correct job.
+
+A2. Create “Job File” in Admin Dashboard
+
+Task
+
+Build a Job entity and a Job Detail page in the admin dashboard.
+
+Required Fields (Minimum)
+
+Job No (unique)
+
+Address (structured)
+
+Client / Builder name
+
+Site contact and phone number
+
+Default supervisor / assigned crew (optional)
+
+Created date and created by
+
+Acceptance Criteria
+
+Admin can create, edit, and disable jobs.
+
+Jobs are searchable by Job No, address, and client.
+
+Timesheets can be linked to a job.
+
+A3. Address Field Links to Maps
+
+Task
+
+Add a clickable “Open in Maps” option next to the address field.
+
+Logic
+
+iOS: Apple Maps deep link (fallback to Google Maps).
+
+Android / Desktop: Google Maps.
+
+Acceptance Criteria
+
+One click opens the correct maps application or browser tab with the address pre-filled.
+
+Epic B — Automatic KM Calculation
+B1. KM Auto-Calculation from Previous Job (Same Day)
+
+Task
+
+When entering a job address for a day, automatically calculate kilometres using the previous job address for that same day.
+
+Rules
+
+First job of the day: KM defaults to 0.
+
+Subsequent jobs: KM = distance from previous address to current address.
+
+Acceptance Criteria
+
+If the previous address is missing, KM remains manual.
+
+Users can manually override KM values.
+
+Developer Note
+
+Use Google Distance Matrix API (or Apple equivalent) with caching to control cost.
+
+B2. KM Cache
+
+Task
+
+Store distance results per origin/destination pair.
+
+Acceptance Criteria
+
+Identical address pairs do not trigger repeated API calls.
+
+Epic C — UI/UX Improvements and Role-Based Productivity
+C1. Remove Office Use and Productivity from Signatures and Summary
+
+Task
+
+Remove “Office Use” and “Productivity” from the UI, backend payloads, and exports where applicable.
+
+Acceptance Criteria
+
+No references exist in the database schema, PDFs, summaries, or signatures.
+
+C2. Productivity as Optional Employee Feature (Admin-Controlled)
+
+Task
+
+Add an employee-level setting called “Productivity Enabled” in Admin → Employee Profile.
+
+Logic
+
+If enabled: productivity inputs are visible and included in reports.
+
+If disabled: productivity is completely hidden.
+
+Acceptance Criteria
+
+Existing users without the setting enabled are unaffected.
+
+Admin can enable or disable this setting at any time, with changes audited.
+
+C3. Improve Daily Time Entries Readability
+
+Task
+
+Redesign the daily time entry layout to improve clarity and separation by day.
+
+Layout Requirements
+
+Clear day headers (e.g. Mon / Tue + date).
+
+Collapsible sections per day.
+
+Total hours visible in the day header.
+
+Improved spacing and colour separation with minimal clutter.
+
+Acceptance Criteria
+
+Users can easily distinguish between days at a glance.
+
+Mobile responsiveness remains clean and fast.
+
+Epic D — Reminder System (Best-in-Class but Simple)
+D1. Per-Reminder Day and Time Scheduling
+
+Task
+
+In “Submission Reminder Settings,” each reminder must have its own configuration.
+
+Reminder Settings
+
+Day(s) of the week (checkbox selection).
+
+Time.
+
+Target group (all employees, specific teams, or specific employees).
+
+Acceptance Criteria
+
+Multiple reminders can be configured independently (e.g. Monday 6pm, Tuesday 9am).
+
+D2. Escalation for Missing Timesheets
+
+Task
+
+If a timesheet is not submitted by the cut-off time, automatically send an escalation email to admin users.
+
+Email Content
+
+Employee name.
+
+Pay period.
+
+Last submitted date.
+
+Direct link to review the timesheet.
+
+Acceptance Criteria
+
+Emails trigger reliably based on schedule.
+
+Subject line includes “ACTION REQUIRED”.
+
+Email is marked high priority / important where supported.
+
+D3. Reminder Templates
+
+Task
+
+Add predefined reminder templates.
+
+Templates
+
+Standard: Friday 5pm reminder + Monday 9am escalation.
+
+Strict: Daily 6pm reminder + Friday escalation.
+
+Payroll-Focused: End-of-period reminder + escalation the following morning.
+
+Acceptance Criteria
+
+Admin can apply a template with one click and then customise it.
+
+Epic E — Compliance Rules Improvements
+E1. Compliance Rules Implementation
+
+Task
+
+Ensure compliance rules can detect and flag the following:
+
+Missing breaks (if applicable).
+
+Excess daily hours.
+
+Missing job allocation.
+
+Missing signature or approval.
+
+Duplicate entries.
+
+Acceptance Criteria
+
+Flags are clearly visible to both employees and admins.
+
+Admin overrides require a reason and are logged.
+
+E2. Threshold Input in Minutes
+
+Task
+
+Change compliance rule thresholds from hours to minutes.
+
+Rules
+
+Input range: 0–180 minutes.
+
+Acceptance Criteria
+
+UI displays minutes.
+
+Backend stores minutes.
+
+Existing rules are migrated correctly.
+
+Epic F — Xero Payroll Readiness (Pay Item Mapping)
+F1. Missing Pay Item Mappings
+
+Task
+
+Map internal pay categories to Xero earnings rates:
+
+ordinary_hours
+
+overtime_1_5x
+
+overtime_2x
+
+sick_leave
+
+annual_leave
+
+rdo
+
+Acceptance Criteria
+
+Admin can configure and confirm mappings in Settings.
+
+Export and import payloads align with Xero earnings rate IDs.
+
+Exports are blocked if a required mapping is missing.
+
+Epic G — Audit Log Export
+G1. Downloadable Audit Log
+
+Task
+
+Add a “Download Audit Log” function in the admin area.
+
+Requirements
+
+Format: CSV (minimum), optional PDF.
+
+Filters: date range, user, action type.
+
+Acceptance Criteria
+
+Exported data matches what is displayed in the UI.
+
+Each entry includes timestamp, actor, action, affected record, and before/after values where applicable.
+
+Epic H — Large Company Scaling Improvements
+H1. Permissions and Role Templates
+
+Roles
+
+Admin
+
+Payroll
+
+Supervisor
+
+Employee
+
+Permissions
+
+Edit, approve, export, override, view-only.
+
+Acceptance Criteria
+
+Users only see what their role permits.
+
+H2. Approval Workflow
+
+Workflow
+
+Employee submits → Supervisor approves → Payroll export locks.
+
+Change requests require electronic acknowledgement.
+
+Acceptance Criteria
+
+Approval and changes are fully auditable and cannot be bypassed.
+
+H3. Bulk Admin Actions
+
+Functions
+
+Bulk chase missing timesheets.
+
+Bulk approve timesheets.
+
+Bulk export per pay period.
+
+Acceptance Criteria
+
+Payroll administrators can complete a pay period quickly and efficiently.
+
+H4. Offline Mode
+
+Task
+
+Cache the current week locally and sync when connectivity is restored.
+
+Acceptance Criteria
+
+Field staff can log time without reception and sync later without data loss.
