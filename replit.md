@@ -8,6 +8,20 @@ This project is a mobile-first timesheet management application designed for Pre
 
 Preferred communication style: Simple, everyday language.
 
+## Recent Changes (Feb 2026)
+
+### Test Pack Implementation
+- **Seed Data Endpoint**: `POST /api/admin/seed-test-data` creates 5 test users (PA_1 Principal, AD_1 Admin, FM_A Foreman, TR_1 Tradesperson $55/hr, AP_1 Apprentice $28/hr) with Default Test Policy (8h ordinary, 2h @1.5x, >10h @2.0x, 0.25 rounding), pay profiles, and supervisor relationships.
+- **Duplicate Submission Prevention**: Checks for existing submitted/approved timesheets for same user+weekEnding before creating new submissions.
+- **Idempotency Guard**: In-memory lock prevents rapid double-click submissions within 10-second window.
+- **IDOR Protection**: `GET /api/timesheets/:id` enforces ownership — employees see only own timesheets, foremen see assigned employees, admins/principals see all.
+- **Admin Edit Re-approval Chain**: After employee acknowledges admin edit, status resets to SUBMITTED (not APPROVED), clearing approvedBy/approvedAt so foreman must re-approve.
+- **Export Enhancements**: Payroll CSV includes OT breakdown (ordinary/OT1/OT2 hours + pay), policy name, approval timestamp. Individual CSV export also includes OT breakdown section.
+- **Export Status Filtering**: Bulk CSV and PDF exports default to Approved-only status unless explicitly overridden via `statusFilter` parameter.
+- **Week Reason Enforcement**: Admin edits introducing leave days require weekReason (with notes if "other").
+- **OT Calculate Endpoint**: Accepts optional `baseRate` parameter for testing scenarios.
+- **Golden Scenarios Verified**: G1(8h)=8 ordinary, G2(9h)=8/1 OT1, G3(10h)=8/2/0, G4(12h)=8/2/2 — all correct.
+
 ## System Architecture
 
 ### Frontend Architecture
@@ -36,6 +50,15 @@ The application uses Neon serverless PostgreSQL with Drizzle ORM for type-safe s
 - **Employee Pay Profiles**: Assigns overtime policies and base rates to users.
 
 An Overtime Rules Engine calculates daily and weekly pay breakdowns, storing policy snapshots for historical accuracy. User roles (Employee, Administrator, Principal Admin) enforce access control throughout the system. Data validation is implemented using Drizzle-Zod schemas.
+
+### Security Features
+
+- Duplicate submission prevention (same user + week ending)
+- Idempotency guard (10-second lock window)
+- IDOR protection on timesheet access (role-based ownership checks)
+- CSRF protection via csurf middleware
+- Rate limiting on API endpoints
+- Helmet security headers
 
 ## External Dependencies
 

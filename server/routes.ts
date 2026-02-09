@@ -185,9 +185,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  const submitLocks = new Set<string>();
+
   app.post('/api/timesheets/submit', isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
+
+      // Idempotency guard: prevent rapid double-click submissions
+      const lockKey = `${userId}:${req.body.weekEnding}`;
+      if (submitLocks.has(lockKey)) {
+        return res.status(409).json({ error: 'Submission already in progress. Please wait.' });
+      }
+      submitLocks.add(lockKey);
+      setTimeout(() => submitLocks.delete(lockKey), 10000);
+
+      // Duplicate submission check: prevent double pay rows
+      const existingTimesheets = await storage.getTimesheetsByUser(userId);
+      const duplicateSubmission = existingTimesheets.find(
+        t => t.weekEnding === req.body.weekEnding && 
+          t.status !== 'draft' && t.status !== 'rejected'
+      );
+      if (duplicateSubmission) {
+        submitLocks.delete(lockKey);
+        return res.status(409).json({ 
+          error: `A timesheet for the week ending ${req.body.weekEnding} has already been submitted (status: ${duplicateSubmission.status}). Duplicate submissions are not allowed.` 
+        });
+      }
       
       if (req.body.employeeDeclaration !== true) {
         return res.status(400).json({ 
@@ -421,6 +444,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       res.json(timesheet);
     } catch (error) {
+      submitLocks.delete(`${req.user?.claims?.sub}:${req.body.weekEnding}`);
       console.error("Error submitting timesheet:", error);
       res.status(500).json({ message: "Failed to submit timesheet" });
     }
@@ -627,10 +651,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get('/api/timesheets/:id', isAuthenticated, async (req: any, res) => {
     try {
+      const userId = req.user.claims.sub;
       const timesheet = await storage.getTimesheetById(req.params.id);
       if (!timesheet) {
         return res.status(404).json({ message: "Timesheet not found" });
       }
+
+      // IDOR protection: employees can only view their own timesheets
+      const user = await storage.getUser(userId);
+      if (timesheet.userId !== userId && user?.role !== USER_ROLES.ADMIN && user?.role !== USER_ROLES.PRINCIPAL) {
+        // Allow foremen to see their assigned employees' timesheets
+        const timesheetOwner = await storage.getUser(timesheet.userId);
+        if (!timesheetOwner || timesheetOwner.foremanUserId !== userId) {
+          return res.status(403).json({ message: "Access denied" });
+        }
+      }
+
       res.json(timesheet);
     } catch (error) {
       console.error("Error fetching timesheet:", error);
@@ -1345,6 +1381,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Timesheet not found" });
       }
 
+      // If admin edit introduces leave days, check if weekReason is needed
+      const daysToCheck = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
+      const existingHasLeave = daysToCheck.some(d => {
+        const entry = (timesheet as any)[d];
+        return entry?.leaveType && entry.leaveType !== 'none';
+      });
+      const changesIntroduceLeave = daysToCheck.some(d => {
+        const changed = changes[d];
+        return changed?.leaveType && changed.leaveType !== 'none';
+      });
+      if (!existingHasLeave && changesIntroduceLeave) {
+        if (!changes.weekReason || !String(changes.weekReason).trim()) {
+          return res.status(400).json({ message: "Week reason is required when changes introduce leave days" });
+        }
+        if (changes.weekReason === 'other') {
+          if (!changes.weekReasonNotes || String(changes.weekReasonNotes).trim().length < 10) {
+            return res.status(400).json({ message: "Please provide notes for the week reason (minimum 10 characters) when 'Other' is selected" });
+          }
+        }
+      }
+
       // Store original data if not already stored
       const originalData = timesheet.originalData || {
         monday: timesheet.monday,
@@ -1428,9 +1485,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
           approvedAt: new Date().toISOString(),
         });
 
+        // After employee acknowledges admin edit, reset to SUBMITTED for foreman re-approval
         const updatedTimesheet = await storage.updateTimesheet(timesheetId, {
           ...pendingData,
-          status: TIMESHEET_STATUS.APPROVED,
+          status: TIMESHEET_STATUS.SUBMITTED,
+          approvedBy: null,
+          approvedAt: null,
           pendingEditBy: null,
           pendingEditAt: null,
           pendingEditData: null,
@@ -1942,6 +2002,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
           csv += `Week Reason Notes,"${timesheet.weekReasonNotes}"\n`;
         }
       }
+
+      // OT breakdown from stored pay breakdown
+      const pb = (timesheet as any).payBreakdown;
+      if (pb) {
+        csv += `\nOvertime Breakdown\n`;
+        csv += `Ordinary Hours,${pb.ordinaryHours || 0}\n`;
+        csv += `OT Band 1 Hours,${pb.otHoursBand1 || 0}\n`;
+        csv += `OT Band 2 Hours,${pb.otHoursBand2 || 0}\n`;
+        csv += `Ordinary Pay,${pb.ordinaryPay || 0}\n`;
+        csv += `OT Band 1 Pay,${pb.otPayBand1 || 0}\n`;
+        csv += `OT Band 2 Pay,${pb.otPayBand2 || 0}\n`;
+        csv += `Total Pay,${pb.totalPay || 0}\n`;
+      }
+
+      const policySnapshot = (timesheet as any).overtimePolicySnapshot;
+      if (policySnapshot) {
+        csv += `Policy Applied,"${policySnapshot.policyName}"\n`;
+      }
+
+      if (timesheet.approvedAt) {
+        csv += `Approved At,${new Date(timesheet.approvedAt).toISOString()}\n`;
+      }
       
       // Log export
       await storage.createAuditLog({
@@ -2111,13 +2193,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       doc.pipe(res);
       
+      const pdfStatusFilter = req.body.statusFilter !== undefined ? req.body.statusFilter : TIMESHEET_STATUS.APPROVED;
+      let pageIndex = 0;
       for (let i = 0; i < timesheetIds.length; i++) {
         const timesheet = await storage.getTimesheetById(timesheetIds[i]);
         if (!timesheet) continue;
+
+        // Status filtering: default to Approved only
+        if (pdfStatusFilter && timesheet.status !== pdfStatusFilter) continue;
         
-        if (i > 0) {
+        if (pageIndex > 0) {
           doc.addPage();
         }
+        pageIndex++;
         
         // Header
         doc.fontSize(20).text('Prestige Plumbing & Drains', { align: 'center' });
@@ -2173,11 +2261,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "No timesheets selected for export" });
       }
       
-      let csv = 'Employee,Week Ending,Mon Hours,Tue Hours,Wed Hours,Thu Hours,Fri Hours,Sat Hours,Sun Hours,Total Hours,Overtime R1,Overtime R2,Sick Leave,Annual Leave,RDO,Total KM,Status\n';
+      let csv = 'Employee,Week Ending,Mon Hours,Tue Hours,Wed Hours,Thu Hours,Fri Hours,Sat Hours,Sun Hours,Total Hours,Ordinary Hours,OT Band1 Hours,OT Band2 Hours,Ordinary Pay,OT Band1 Pay,OT Band2 Pay,Total Pay,Overtime R1,Overtime R2,Sick Leave,Annual Leave,RDO,Total KM,Status,Policy Name,Approved At,Approved By\n';
       
       for (const id of timesheetIds) {
         const ts = await storage.getTimesheetById(id);
         if (!ts) continue;
+
+        // Status filtering: default to Approved only unless explicitly overridden
+        const statusFilter = req.body.statusFilter !== undefined ? req.body.statusFilter : TIMESHEET_STATUS.APPROVED;
+        if (statusFilter && ts.status !== statusFilter) continue;
         
         const mon = (ts as any).monday?.hours || 0;
         const tue = (ts as any).tuesday?.hours || 0;
@@ -2186,8 +2278,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const fri = (ts as any).friday?.hours || 0;
         const sat = (ts as any).saturday?.hours || 0;
         const sun = (ts as any).sunday?.hours || 0;
+
+        const pb = (ts as any).payBreakdown || {};
+        const policySnapshot = (ts as any).overtimePolicySnapshot;
+        const policyName = policySnapshot?.policyName || '';
+        const approvedAt = ts.approvedAt ? new Date(ts.approvedAt).toISOString() : '';
+        const approvedBy = (ts as any).approvedBy || '';
         
-        csv += `"${ts.employeeName}",${ts.weekEnding},${mon},${tue},${wed},${thu},${fri},${sat},${sun},${ts.totalHours || 0},${ts.overtimeR1 || 0},${ts.overtimeR2 || 0},${ts.sickLeave || 0},${ts.annualLeave || 0},${ts.rdo || 0},${ts.totalKilometers || 0},${ts.status}\n`;
+        csv += `"${ts.employeeName}",${ts.weekEnding},${mon},${tue},${wed},${thu},${fri},${sat},${sun},${ts.totalHours || 0},${pb.ordinaryHours || ''},${pb.otHoursBand1 || ''},${pb.otHoursBand2 || ''},${pb.ordinaryPay || ''},${pb.otPayBand1 || ''},${pb.otPayBand2 || ''},${pb.totalPay || ''},${ts.overtimeR1 || 0},${ts.overtimeR2 || 0},${ts.sickLeave || 0},${ts.annualLeave || 0},${ts.rdo || 0},${ts.totalKilometers || 0},${ts.status},"${policyName}",${approvedAt},"${approvedBy}"\n`;
       }
       
       // Log export
@@ -3391,6 +3489,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     minShiftHours: z.string().refine(v => v === null || v === '' || (!isNaN(parseFloat(v)) && parseFloat(v) >= 0), "Must be a non-negative number or empty").nullable().optional(),
     roundingIncrement: z.string().refine(v => !isNaN(parseFloat(v)) && parseFloat(v) >= 0, "Must be a non-negative number"),
     appliesBy: z.enum(["daily", "weekly"]).default("daily"),
+    effectiveFrom: z.string().default(() => new Date().toISOString().split('T')[0]),
     isActive: z.boolean().optional().default(true),
   });
 
@@ -3398,7 +3497,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     userId: z.string().min(1, "User ID is required"),
     overtimePolicyId: z.string().min(1, "Policy ID is required"),
     baseHourlyRate: z.string().refine(v => !isNaN(parseFloat(v)) && parseFloat(v) >= 0, "Must be a non-negative number"),
-    effectiveFrom: z.string().optional(),
+    effectiveFrom: z.string().default(() => new Date().toISOString().split('T')[0]),
     effectiveTo: z.string().nullable().optional(),
     awardTag: z.string().nullable().optional(),
     agreementTag: z.string().nullable().optional(),
@@ -3727,7 +3826,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const profile = await storage.getActivePayProfileForUser(userId);
-      const baseRate = profile ? parseFloat(profile.baseHourlyRate) : 0;
+      const baseRate = req.body.baseRate != null ? parseFloat(req.body.baseRate) : (profile ? parseFloat(profile.baseHourlyRate) : 0);
 
       if (typeof hoursWorked === 'number') {
         const breakdown = calculateDailyPayBreakdown(hoursWorked, baseRate, policy);
@@ -3743,6 +3842,107 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error calculating overtime:", error);
       res.status(500).json({ message: "Failed to calculate overtime" });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════════
+  // SEED DATA ENDPOINT (Dev/Test only)
+  // ═══════════════════════════════════════════════════════════════
+  app.post('/api/admin/seed-test-data', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const actorId = req.user.claims.sub;
+
+      // Create test users
+      const testUsers = [
+        { id: 'PA_1', email: 'pa1@test.com', firstName: 'Peter', lastName: 'Admin', role: USER_ROLES.PRINCIPAL, isAdmin: 1, isActive: true, employmentType: 'FT', isApprentice: false },
+        { id: 'AD_1', email: 'ad1@test.com', firstName: 'Alice', lastName: 'Davis', role: USER_ROLES.ADMIN, isAdmin: 1, isActive: true, employmentType: 'FT', isApprentice: false },
+        { id: 'FM_A', email: 'fma@test.com', firstName: 'Frank', lastName: 'Miller', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false },
+        { id: 'TR_1', email: 'tr1@test.com', firstName: 'Tom', lastName: 'Reynolds', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false, foremanUserId: 'FM_A' },
+        { id: 'AP_1', email: 'ap1@test.com', firstName: 'Alex', lastName: 'Parker', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'Apprentice', isApprentice: true, foremanUserId: 'FM_A' },
+      ];
+
+      const createdUsers = [];
+      for (const u of testUsers) {
+        await storage.upsertUser({ id: u.id, email: u.email, firstName: u.firstName, lastName: u.lastName, profileImageUrl: null });
+        const updated = await storage.updateUser(u.id, { 
+          role: u.role, 
+          isAdmin: u.isAdmin, 
+          isActive: u.isActive, 
+          employmentType: u.employmentType, 
+          isApprentice: u.isApprentice,
+          foremanUserId: u.foremanUserId || null,
+        } as any);
+        createdUsers.push(updated);
+      }
+
+      // Create default overtime policy: >8hrs → first 2 hrs @1.5x, >10hrs @2.0x, rounding 0.25
+      let policy;
+      const existingPolicies = await storage.getOvertimePolicies();
+      const existingSeed = existingPolicies.find(p => p.policyName === 'Default Test Policy');
+      if (existingSeed) {
+        policy = existingSeed;
+      } else {
+        policy = await storage.createOvertimePolicy({
+          policyName: 'Default Test Policy',
+          ordinaryDailyHours: '8',
+          otBand1Hours: '2',
+          otBand1Multiplier: '1.5',
+          otBand2Multiplier: '2.0',
+          minShiftHours: null,
+          roundingIncrement: '0.25',
+          appliesBy: 'daily',
+          effectiveFrom: '2025-01-01',
+          isActive: true,
+          createdBy: actorId,
+        });
+      }
+
+      // Create pay profiles for TR_1 ($55/hr) and AP_1 ($28/hr)
+      const payProfiles = [
+        { userId: 'TR_1', baseHourlyRate: '55.00' },
+        { userId: 'AP_1', baseHourlyRate: '28.00' },
+      ];
+
+      const createdProfiles = [];
+      for (const pp of payProfiles) {
+        // Deactivate existing profiles
+        const existing = await storage.getEmployeePayProfiles({ userId: pp.userId, activeOnly: true });
+        for (const ep of existing) {
+          await storage.updateEmployeePayProfile(ep.id, { isActive: false });
+        }
+        const profile = await storage.createEmployeePayProfile({
+          userId: pp.userId,
+          overtimePolicyId: policy.id,
+          baseHourlyRate: pp.baseHourlyRate,
+          effectiveFrom: '2025-01-01',
+          isActive: true,
+          createdBy: actorId,
+        });
+        createdProfiles.push(profile);
+      }
+
+      // Audit log
+      await storage.createAuditLog({
+        userId: actorId,
+        action: 'seed_test_data',
+        details: { 
+          usersCreated: testUsers.map(u => u.id),
+          policyId: policy.id,
+          profilesCreated: createdProfiles.map(p => p.id),
+        },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json({
+        message: 'Test data seeded successfully',
+        users: createdUsers.map(u => ({ id: u?.id, name: `${u?.firstName} ${u?.lastName}`, role: u?.role })),
+        policy: { id: policy.id, name: policy.policyName },
+        payProfiles: createdProfiles.map(p => ({ id: p.id, userId: p.userId, rate: p.baseHourlyRate })),
+      });
+    } catch (error) {
+      console.error("Error seeding test data:", error);
+      res.status(500).json({ message: "Failed to seed test data" });
     }
   });
 
