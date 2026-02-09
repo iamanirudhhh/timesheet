@@ -239,6 +239,13 @@ export default function TimesheetPage() {
     refetchInterval: 60000,
   });
 
+  const { data: payProfileData } = useQuery<{
+    profile: { baseHourlyRate: string } | null;
+    policy: { id: string; policyName: string; ordinaryDailyHours: string; otBand1Hours: string; otBand1Multiplier: string; otBand2Multiplier: string; roundingIncrement: string } | null;
+  } | null>({
+    queryKey: ["/api/my-pay-profile"],
+  });
+
   const form = useForm<TimesheetFormValues>({
     resolver: zodResolver(timesheetFormSchema),
     defaultValues: {
@@ -858,6 +865,7 @@ export default function TimesheetPage() {
                 handleAddressLookup={handleAddressLookup}
                 handleCalculateDistance={handleCalculateDistance}
                 dayHasData={dayHasData}
+                otPolicy={payProfileData?.policy || null}
               />
             )}
 
@@ -960,6 +968,7 @@ function DailyStep({
   handleAddressLookup,
   handleCalculateDistance,
   dayHasData,
+  otPolicy,
 }: {
   day: typeof DAYS[number];
   dateLabel: string;
@@ -970,10 +979,40 @@ function DailyStep({
   handleAddressLookup: (day: string, jobIndex: number, address: string) => void;
   handleCalculateDistance: (day: typeof DAYS[number], jobIndex: number) => void;
   dayHasData: (day: string) => boolean;
+  otPolicy: { id: string; policyName: string; ordinaryDailyHours: string; otBand1Hours: string; otBand1Multiplier: string; otBand2Multiplier: string; roundingIncrement: string; minShiftHours?: string | null; appliesBy?: string } | null;
 }) {
   const dayEntry = watchedValues[day];
   const hours = dayEntry?.hours || 0;
   const isLongShift = hours > LONG_SHIFT_THRESHOLD;
+
+  const otBreakdown = otPolicy && hours > 0 && otPolicy.appliesBy !== 'weekly' ? (() => {
+    const ordinary = parseFloat(otPolicy.ordinaryDailyHours);
+    const band1HoursCap = parseFloat(otPolicy.otBand1Hours);
+    const roundInc = parseFloat(otPolicy.roundingIncrement);
+    const minShift = otPolicy.minShiftHours ? parseFloat(otPolicy.minShiftHours) : null;
+
+    let payableHours = hours;
+    if (minShift !== null && hours > 0 && hours < minShift) {
+      payableHours = minShift;
+    }
+    if (roundInc > 0) {
+      payableHours = Math.round(payableHours / roundInc) * roundInc;
+    }
+    const round2 = (v: number) => Math.round(v * 100) / 100;
+    const ordinaryHours = round2(Math.min(payableHours, ordinary));
+    const otHoursBand1 = round2(Math.min(Math.max(payableHours - ordinary, 0), band1HoursCap));
+    const otHoursBand2 = round2(Math.max(payableHours - (ordinary + band1HoursCap), 0));
+
+    if (otHoursBand1 <= 0 && otHoursBand2 <= 0) return null;
+
+    return {
+      ordinaryHours,
+      otHoursBand1,
+      otHoursBand2,
+      band1Multiplier: parseFloat(otPolicy.otBand1Multiplier),
+      band2Multiplier: parseFloat(otPolicy.otBand2Multiplier),
+    };
+  })() : null;
 
   return (
     <Card>
@@ -1098,6 +1137,25 @@ function DailyStep({
             )}
           />
         </div>
+
+        {otBreakdown && (
+          <div className="flex items-center gap-2 p-3 rounded-md bg-amber-500/10 border border-amber-500/20" data-testid={`ot-breakdown-${day}`}>
+            <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+            <div className="flex items-center gap-2 flex-wrap text-sm">
+              <span>{otBreakdown.ordinaryHours}h ordinary</span>
+              {otBreakdown.otHoursBand1 > 0 && (
+                <Badge variant="secondary" data-testid={`badge-ot1-${day}`}>
+                  +{otBreakdown.otHoursBand1}h @ {otBreakdown.band1Multiplier}x
+                </Badge>
+              )}
+              {otBreakdown.otHoursBand2 > 0 && (
+                <Badge variant="destructive" data-testid={`badge-ot2-${day}`}>
+                  +{otBreakdown.otHoursBand2}h @ {otBreakdown.band2Multiplier}x
+                </Badge>
+              )}
+            </div>
+          </div>
+        )}
 
         <Separator />
 

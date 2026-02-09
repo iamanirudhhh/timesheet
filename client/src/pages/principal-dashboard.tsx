@@ -42,6 +42,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Link } from "wouter";
 import type { User, AuditLog, Permission } from "@shared/schema";
 import { USER_ROLES, PERMISSION_KEYS, XERO_TIMESHEET_CATEGORIES } from "@shared/schema";
+import OvertimePolicyManager from "@/components/overtime-policy-manager";
 
 const USER_ROLE_LABELS: Record<number, string> = {
   0: "Employee",
@@ -73,6 +74,11 @@ const PERMISSION_LABELS: Record<string, string> = {
   view_attendance_summaries: "View Attendance Summaries",
   view_all_timesheets: "View All Timesheets",
   view_user_files: "View User Files",
+  overtime_policy_view: "View Overtime Policies",
+  overtime_policy_edit: "Edit Overtime Policies",
+  overtime_policy_assign: "Assign Overtime Policies",
+  payroll_export_view: "View Payroll Exports",
+  payroll_export_run: "Run Payroll Exports",
 };
 
 const ACTION_LABELS: Record<string, string> = {
@@ -885,6 +891,10 @@ export default function PrincipalDashboard() {
             <TabsTrigger value="overrides" data-testid="tab-overrides">
               <Zap className="w-4 h-4 mr-2" />
               Overrides
+            </TabsTrigger>
+            <TabsTrigger value="overtime" data-testid="tab-overtime">
+              <Clock className="w-4 h-4 mr-2" />
+              Overtime
             </TabsTrigger>
             <TabsTrigger value="audit" data-testid="tab-audit">
               <History className="w-4 h-4 mr-2" />
@@ -1778,6 +1788,10 @@ export default function PrincipalDashboard() {
                 </CardContent>
               </Card>
             </div>
+          </TabsContent>
+
+          <TabsContent value="overtime" className="mt-4">
+            <OvertimePolicyManager />
           </TabsContent>
 
           <TabsContent value="audit" className="mt-4">

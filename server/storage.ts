@@ -17,6 +17,8 @@ import {
   reminderSchedules,
   roleTemplates,
   adminFlags,
+  overtimePolicies,
+  employeePayProfiles,
   type User,
   type UpsertUser,
   type Timesheet,
@@ -53,6 +55,10 @@ import {
   type InsertRoleTemplate,
   type AdminFlag,
   type InsertAdminFlag,
+  type OvertimePolicy,
+  type InsertOvertimePolicy,
+  type EmployeePayProfile,
+  type InsertEmployeePayProfile,
   USER_ROLES,
   PERMISSION_KEYS,
 } from "@shared/schema";
@@ -150,6 +156,21 @@ export interface IStorage {
   // Foreman operations
   getTimesheetsForForeman(foremanUserId: string): Promise<Timesheet[]>;
   getEmployeesByForeman(foremanUserId: string): Promise<User[]>;
+
+  // Overtime Policy operations
+  getOvertimePolicies(options?: { activeOnly?: boolean }): Promise<OvertimePolicy[]>;
+  getOvertimePolicyById(id: string): Promise<OvertimePolicy | undefined>;
+  createOvertimePolicy(data: InsertOvertimePolicy): Promise<OvertimePolicy>;
+  updateOvertimePolicy(id: string, data: Partial<InsertOvertimePolicy>): Promise<OvertimePolicy>;
+  deleteOvertimePolicy(id: string): Promise<void>;
+
+  // Employee Pay Profile operations
+  getEmployeePayProfiles(options?: { userId?: string; activeOnly?: boolean }): Promise<EmployeePayProfile[]>;
+  getEmployeePayProfileById(id: string): Promise<EmployeePayProfile | undefined>;
+  getActivePayProfileForUser(userId: string): Promise<EmployeePayProfile | undefined>;
+  createEmployeePayProfile(data: InsertEmployeePayProfile): Promise<EmployeePayProfile>;
+  updateEmployeePayProfile(id: string, data: Partial<InsertEmployeePayProfile>): Promise<EmployeePayProfile>;
+  deleteEmployeePayProfile(id: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -966,6 +987,94 @@ export class DatabaseStorage implements IStorage {
       .from(users)
       .where(and(eq(users.foremanUserId, foremanUserId), eq(users.isActive, true)))
       .orderBy(users.lastName, users.firstName);
+  }
+
+  // Overtime Policy operations
+  async getOvertimePolicies(options?: { activeOnly?: boolean }): Promise<OvertimePolicy[]> {
+    const conditions = [];
+    if (options?.activeOnly) {
+      conditions.push(eq(overtimePolicies.isActive, true));
+    }
+    return await db
+      .select()
+      .from(overtimePolicies)
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .orderBy(desc(overtimePolicies.createdAt));
+  }
+
+  async getOvertimePolicyById(id: string): Promise<OvertimePolicy | undefined> {
+    const [policy] = await db.select().from(overtimePolicies).where(eq(overtimePolicies.id, id));
+    return policy;
+  }
+
+  async createOvertimePolicy(data: InsertOvertimePolicy): Promise<OvertimePolicy> {
+    const [policy] = await db.insert(overtimePolicies).values(data).returning();
+    return policy;
+  }
+
+  async updateOvertimePolicy(id: string, data: Partial<InsertOvertimePolicy>): Promise<OvertimePolicy> {
+    const [policy] = await db
+      .update(overtimePolicies)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(overtimePolicies.id, id))
+      .returning();
+    return policy;
+  }
+
+  async deleteOvertimePolicy(id: string): Promise<void> {
+    await db.delete(overtimePolicies).where(eq(overtimePolicies.id, id));
+  }
+
+  // Employee Pay Profile operations
+  async getEmployeePayProfiles(options?: { userId?: string; activeOnly?: boolean }): Promise<EmployeePayProfile[]> {
+    const conditions = [];
+    if (options?.userId) {
+      conditions.push(eq(employeePayProfiles.userId, options.userId));
+    }
+    if (options?.activeOnly) {
+      conditions.push(eq(employeePayProfiles.isActive, true));
+    }
+    return await db
+      .select()
+      .from(employeePayProfiles)
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .orderBy(desc(employeePayProfiles.createdAt));
+  }
+
+  async getEmployeePayProfileById(id: string): Promise<EmployeePayProfile | undefined> {
+    const [profile] = await db.select().from(employeePayProfiles).where(eq(employeePayProfiles.id, id));
+    return profile;
+  }
+
+  async getActivePayProfileForUser(userId: string): Promise<EmployeePayProfile | undefined> {
+    const [profile] = await db
+      .select()
+      .from(employeePayProfiles)
+      .where(and(
+        eq(employeePayProfiles.userId, userId),
+        eq(employeePayProfiles.isActive, true)
+      ))
+      .orderBy(desc(employeePayProfiles.effectiveFrom))
+      .limit(1);
+    return profile;
+  }
+
+  async createEmployeePayProfile(data: InsertEmployeePayProfile): Promise<EmployeePayProfile> {
+    const [profile] = await db.insert(employeePayProfiles).values(data).returning();
+    return profile;
+  }
+
+  async updateEmployeePayProfile(id: string, data: Partial<InsertEmployeePayProfile>): Promise<EmployeePayProfile> {
+    const [profile] = await db
+      .update(employeePayProfiles)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(employeePayProfiles.id, id))
+      .returning();
+    return profile;
+  }
+
+  async deleteEmployeePayProfile(id: string): Promise<void> {
+    await db.delete(employeePayProfiles).where(eq(employeePayProfiles.id, id));
   }
 }
 

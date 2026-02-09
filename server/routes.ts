@@ -16,6 +16,7 @@ import {
 import { registerObjectStorageRoutes } from "./replit_integrations/object_storage";
 import { reminderScheduler } from "./reminderScheduler";
 import { emailService } from "./emailService";
+import { calculateDailyPayBreakdown, calculateWeeklyPayBreakdown } from "./overtimeCalc";
 
 // Middleware to check if user has a specific permission
 const hasPermission = (permission: string) => {
@@ -270,6 +271,38 @@ export async function registerRoutes(app: Express): Promise<Server> {
         annualLeave: toNumberOrNull(req.body.annualLeave),
         totalKilometers: totalKilometersFromDays > 0 ? totalKilometersFromDays : toNumberOrNull(req.body.totalKilometers),
       };
+
+      // Attach overtime policy snapshot for historical reproducibility
+      try {
+        const payProfile = await storage.getActivePayProfileForUser(userId);
+        if (payProfile) {
+          const policy = await storage.getOvertimePolicyById(payProfile.overtimePolicyId);
+          if (policy) {
+            cleanedData.overtimePolicyId = policy.id;
+            cleanedData.overtimePolicySnapshot = {
+              policyId: policy.id,
+              policyName: policy.policyName,
+              ordinaryDailyHours: policy.ordinaryDailyHours,
+              otBand1Hours: policy.otBand1Hours,
+              otBand1Multiplier: policy.otBand1Multiplier,
+              otBand2Multiplier: policy.otBand2Multiplier,
+              minShiftHours: policy.minShiftHours,
+              roundingIncrement: policy.roundingIncrement,
+              appliesBy: policy.appliesBy,
+            };
+
+            const dailyHours = DAYS.map(d => {
+              const entry = cleanedData[d];
+              return entry?.hours ? parseFloat(String(entry.hours)) : 0;
+            });
+            const baseRate = parseFloat(payProfile.baseHourlyRate);
+            const { weekly } = calculateWeeklyPayBreakdown(dailyHours, baseRate, policy);
+            cleanedData.payBreakdown = weekly;
+          }
+        }
+      } catch (e) {
+        console.error("Non-blocking error attaching OT policy snapshot:", e);
+      }
 
       const timesheet = await storage.createTimesheet(cleanedData);
       
@@ -3299,6 +3332,417 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error bulk locking timesheets:", error);
       res.status(500).json({ message: "Failed to bulk lock timesheets" });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════════
+  // OVERTIME POLICY ROUTES
+  // ═══════════════════════════════════════════════════════════════
+
+  // Get all overtime policies (admin/principal or with permission)
+  app.get('/api/admin/overtime-policies', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const user = await storage.getUser(userId);
+      if (!user) return res.status(401).json({ message: "User not found" });
+
+      if (user.role !== USER_ROLES.ADMIN && user.role !== USER_ROLES.PRINCIPAL) {
+        const hasPerm = await storage.hasPermission(userId, PERMISSION_KEYS.OVERTIME_POLICY_VIEW);
+        if (!hasPerm) return res.status(403).json({ message: "Insufficient permissions" });
+      }
+
+      const activeOnly = req.query.activeOnly === 'true';
+      const policies = await storage.getOvertimePolicies({ activeOnly });
+      res.json(policies);
+    } catch (error) {
+      console.error("Error fetching overtime policies:", error);
+      res.status(500).json({ message: "Failed to fetch overtime policies" });
+    }
+  });
+
+  // Get single overtime policy
+  app.get('/api/admin/overtime-policies/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const user = await storage.getUser(userId);
+      if (!user) return res.status(401).json({ message: "User not found" });
+
+      if (user.role !== USER_ROLES.ADMIN && user.role !== USER_ROLES.PRINCIPAL) {
+        const hasPerm = await storage.hasPermission(userId, PERMISSION_KEYS.OVERTIME_POLICY_VIEW);
+        if (!hasPerm) return res.status(403).json({ message: "Insufficient permissions" });
+      }
+
+      const policy = await storage.getOvertimePolicyById(req.params.id);
+      if (!policy) return res.status(404).json({ message: "Policy not found" });
+      res.json(policy);
+    } catch (error) {
+      console.error("Error fetching overtime policy:", error);
+      res.status(500).json({ message: "Failed to fetch overtime policy" });
+    }
+  });
+
+  // Create overtime policy (principal only, or with OVERTIME_POLICY_EDIT permission)
+  const overtimePolicySchema = z.object({
+    policyName: z.string().min(1, "Policy name is required").max(200),
+    ordinaryDailyHours: z.string().refine(v => !isNaN(parseFloat(v)) && parseFloat(v) >= 0, "Must be a non-negative number"),
+    otBand1Hours: z.string().refine(v => !isNaN(parseFloat(v)) && parseFloat(v) >= 0, "Must be a non-negative number"),
+    otBand1Multiplier: z.string().refine(v => !isNaN(parseFloat(v)) && parseFloat(v) >= 1, "Must be >= 1"),
+    otBand2Multiplier: z.string().refine(v => !isNaN(parseFloat(v)) && parseFloat(v) >= 1, "Must be >= 1"),
+    minShiftHours: z.string().refine(v => v === null || v === '' || (!isNaN(parseFloat(v)) && parseFloat(v) >= 0), "Must be a non-negative number or empty").nullable().optional(),
+    roundingIncrement: z.string().refine(v => !isNaN(parseFloat(v)) && parseFloat(v) >= 0, "Must be a non-negative number"),
+    appliesBy: z.enum(["daily", "weekly"]).default("daily"),
+    isActive: z.boolean().optional().default(true),
+  });
+
+  const payProfileSchema = z.object({
+    userId: z.string().min(1, "User ID is required"),
+    overtimePolicyId: z.string().min(1, "Policy ID is required"),
+    baseHourlyRate: z.string().refine(v => !isNaN(parseFloat(v)) && parseFloat(v) >= 0, "Must be a non-negative number"),
+    effectiveFrom: z.string().optional(),
+    effectiveTo: z.string().nullable().optional(),
+    awardTag: z.string().nullable().optional(),
+    agreementTag: z.string().nullable().optional(),
+    isActive: z.boolean().optional().default(true),
+  });
+
+  app.post('/api/admin/overtime-policies', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const user = await storage.getUser(userId);
+      if (!user) return res.status(401).json({ message: "User not found" });
+
+      if (user.role !== USER_ROLES.PRINCIPAL) {
+        const hasPerm = await storage.hasPermission(userId, PERMISSION_KEYS.OVERTIME_POLICY_EDIT);
+        if (!hasPerm) return res.status(403).json({ message: "Only Principal Admin or users with OVERTIME_POLICY_EDIT permission can create policies" });
+      }
+
+      const parsed = overtimePolicySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Validation failed", errors: parsed.error.flatten().fieldErrors });
+      }
+
+      const policy = await storage.createOvertimePolicy({
+        ...parsed.data,
+        createdBy: userId,
+      });
+
+      await storage.createAuditLog({
+        userId,
+        action: AUDIT_ACTIONS.OVERTIME_POLICY_CREATED,
+        details: { policyName: policy.policyName, policyId: policy.id },
+        newValue: policy as any,
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.status(201).json(policy);
+    } catch (error) {
+      console.error("Error creating overtime policy:", error);
+      res.status(500).json({ message: "Failed to create overtime policy" });
+    }
+  });
+
+  // Update overtime policy
+  app.patch('/api/admin/overtime-policies/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const user = await storage.getUser(userId);
+      if (!user) return res.status(401).json({ message: "User not found" });
+
+      if (user.role !== USER_ROLES.PRINCIPAL) {
+        const hasPerm = await storage.hasPermission(userId, PERMISSION_KEYS.OVERTIME_POLICY_EDIT);
+        if (!hasPerm) return res.status(403).json({ message: "Insufficient permissions" });
+      }
+
+      const existing = await storage.getOvertimePolicyById(req.params.id);
+      if (!existing) return res.status(404).json({ message: "Policy not found" });
+
+      const parsed = overtimePolicySchema.partial().safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Validation failed", errors: parsed.error.flatten().fieldErrors });
+      }
+
+      const policy = await storage.updateOvertimePolicy(req.params.id, parsed.data);
+
+      await storage.createAuditLog({
+        userId,
+        action: AUDIT_ACTIONS.OVERTIME_POLICY_UPDATED,
+        details: { policyName: policy.policyName, policyId: policy.id },
+        previousValue: existing as any,
+        newValue: policy as any,
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json(policy);
+    } catch (error) {
+      console.error("Error updating overtime policy:", error);
+      res.status(500).json({ message: "Failed to update overtime policy" });
+    }
+  });
+
+  // Delete overtime policy (principal only)
+  app.delete('/api/admin/overtime-policies/:id', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const existing = await storage.getOvertimePolicyById(req.params.id);
+      if (!existing) return res.status(404).json({ message: "Policy not found" });
+
+      // Check if any active pay profiles reference this policy
+      const profiles = await storage.getEmployeePayProfiles({ activeOnly: true });
+      const referencingProfiles = profiles.filter(p => p.overtimePolicyId === req.params.id);
+      if (referencingProfiles.length > 0) {
+        return res.status(400).json({ 
+          message: `Cannot delete policy: ${referencingProfiles.length} active employee pay profile(s) still reference it. Deactivate or reassign them first.` 
+        });
+      }
+
+      await storage.deleteOvertimePolicy(req.params.id);
+
+      await storage.createAuditLog({
+        userId,
+        action: AUDIT_ACTIONS.OVERTIME_POLICY_DELETED,
+        details: { policyName: existing.policyName, policyId: existing.id },
+        previousValue: existing as any,
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json({ message: "Policy deleted" });
+    } catch (error) {
+      console.error("Error deleting overtime policy:", error);
+      res.status(500).json({ message: "Failed to delete overtime policy" });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════════
+  // EMPLOYEE PAY PROFILE ROUTES
+  // ═══════════════════════════════════════════════════════════════
+
+  // Get all employee pay profiles (admin/principal)
+  app.get('/api/admin/pay-profiles', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const userId = req.query.userId as string | undefined;
+      const activeOnly = req.query.activeOnly === 'true';
+      const profiles = await storage.getEmployeePayProfiles({ userId, activeOnly });
+      res.json(profiles);
+    } catch (error) {
+      console.error("Error fetching pay profiles:", error);
+      res.status(500).json({ message: "Failed to fetch pay profiles" });
+    }
+  });
+
+  // Get current user's own pay profile (for live OT display)
+  app.get('/api/my-pay-profile', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const profile = await storage.getActivePayProfileForUser(userId);
+      if (!profile) return res.json(null);
+
+      const policy = await storage.getOvertimePolicyById(profile.overtimePolicyId);
+      res.json({ profile, policy });
+    } catch (error) {
+      console.error("Error fetching user pay profile:", error);
+      res.status(500).json({ message: "Failed to fetch pay profile" });
+    }
+  });
+
+  // Create/assign employee pay profile
+  app.post('/api/admin/pay-profiles', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const user = await storage.getUser(userId);
+      if (!user) return res.status(401).json({ message: "User not found" });
+
+      if (user.role !== USER_ROLES.PRINCIPAL) {
+        const hasPerm = await storage.hasPermission(userId, PERMISSION_KEYS.OVERTIME_POLICY_ASSIGN);
+        if (!hasPerm) return res.status(403).json({ message: "Insufficient permissions" });
+      }
+
+      const parsed = payProfileSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Validation failed", errors: parsed.error.flatten().fieldErrors });
+      }
+
+      // Verify the policy exists
+      const policy = await storage.getOvertimePolicyById(parsed.data.overtimePolicyId);
+      if (!policy) return res.status(400).json({ message: "Overtime policy not found" });
+
+      const profile = await storage.createEmployeePayProfile({
+        ...parsed.data,
+        createdBy: userId,
+      });
+
+      await storage.createAuditLog({
+        userId,
+        targetUserId: parsed.data.userId,
+        action: AUDIT_ACTIONS.OVERTIME_POLICY_ASSIGNED,
+        details: { 
+          policyName: policy.policyName, 
+          policyId: policy.id,
+          baseHourlyRate: parsed.data.baseHourlyRate,
+          employeeUserId: parsed.data.userId,
+        },
+        newValue: profile as any,
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.status(201).json(profile);
+    } catch (error) {
+      console.error("Error creating pay profile:", error);
+      res.status(500).json({ message: "Failed to create pay profile" });
+    }
+  });
+
+  // Bulk assign policy to employees
+  app.post('/api/admin/pay-profiles/bulk-assign', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const user = await storage.getUser(userId);
+      if (!user) return res.status(401).json({ message: "User not found" });
+
+      if (user.role !== USER_ROLES.PRINCIPAL) {
+        const hasPerm = await storage.hasPermission(userId, PERMISSION_KEYS.OVERTIME_POLICY_ASSIGN);
+        if (!hasPerm) return res.status(403).json({ message: "Insufficient permissions" });
+      }
+
+      const { employeeIds, overtimePolicyId, baseHourlyRate, effectiveFrom, awardTag, agreementTag } = req.body;
+      if (!Array.isArray(employeeIds) || employeeIds.length === 0) {
+        return res.status(400).json({ message: "employeeIds array is required" });
+      }
+
+      const policy = await storage.getOvertimePolicyById(overtimePolicyId);
+      if (!policy) return res.status(400).json({ message: "Overtime policy not found" });
+
+      const results = [];
+      for (const empId of employeeIds) {
+        // Deactivate existing active profiles for this user
+        const existingProfiles = await storage.getEmployeePayProfiles({ userId: empId, activeOnly: true });
+        for (const ep of existingProfiles) {
+          await storage.updateEmployeePayProfile(ep.id, { isActive: false, effectiveTo: effectiveFrom || new Date().toISOString().split('T')[0] });
+        }
+
+        const profile = await storage.createEmployeePayProfile({
+          userId: empId,
+          overtimePolicyId,
+          baseHourlyRate: baseHourlyRate || '0.00',
+          effectiveFrom: effectiveFrom || new Date().toISOString().split('T')[0],
+          awardTag: awardTag || null,
+          agreementTag: agreementTag || null,
+          isActive: true,
+          createdBy: userId,
+        });
+        results.push(profile);
+
+        await storage.createAuditLog({
+          userId,
+          targetUserId: empId,
+          action: AUDIT_ACTIONS.OVERTIME_POLICY_ASSIGNED,
+          details: { policyName: policy.policyName, policyId: policy.id, bulkAssign: true },
+          newValue: profile as any,
+          ipAddress: getClientIp(req),
+          userAgent: req.headers['user-agent'],
+        });
+      }
+
+      res.status(201).json({ assigned: results.length, profiles: results });
+    } catch (error) {
+      console.error("Error bulk assigning pay profiles:", error);
+      res.status(500).json({ message: "Failed to bulk assign pay profiles" });
+    }
+  });
+
+  // Update employee pay profile
+  app.patch('/api/admin/pay-profiles/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const user = await storage.getUser(userId);
+      if (!user) return res.status(401).json({ message: "User not found" });
+
+      if (user.role !== USER_ROLES.PRINCIPAL) {
+        const hasPerm = await storage.hasPermission(userId, PERMISSION_KEYS.OVERTIME_POLICY_ASSIGN);
+        if (!hasPerm) return res.status(403).json({ message: "Insufficient permissions" });
+      }
+
+      const existing = await storage.getEmployeePayProfileById(req.params.id);
+      if (!existing) return res.status(404).json({ message: "Pay profile not found" });
+
+      const profile = await storage.updateEmployeePayProfile(req.params.id, req.body);
+      res.json(profile);
+    } catch (error) {
+      console.error("Error updating pay profile:", error);
+      res.status(500).json({ message: "Failed to update pay profile" });
+    }
+  });
+
+  // Delete employee pay profile
+  app.delete('/api/admin/pay-profiles/:id', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const existing = await storage.getEmployeePayProfileById(req.params.id);
+      if (!existing) return res.status(404).json({ message: "Pay profile not found" });
+
+      await storage.deleteEmployeePayProfile(req.params.id);
+
+      await storage.createAuditLog({
+        userId,
+        targetUserId: existing.userId,
+        action: AUDIT_ACTIONS.OVERTIME_POLICY_UNASSIGNED,
+        details: { profileId: existing.id, policyId: existing.overtimePolicyId },
+        previousValue: existing as any,
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json({ message: "Pay profile deleted" });
+    } catch (error) {
+      console.error("Error deleting pay profile:", error);
+      res.status(500).json({ message: "Failed to delete pay profile" });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════════
+  // OVERTIME CALCULATION PREVIEW
+  // ═══════════════════════════════════════════════════════════════
+
+  // Calculate pay breakdown preview (for live UI display)
+  app.post('/api/overtime/calculate', isAuthenticated, async (req: any, res) => {
+    try {
+      const { hoursWorked, policyId } = req.body;
+      const userId = req.user.claims.sub;
+
+      let policy;
+      if (policyId) {
+        policy = await storage.getOvertimePolicyById(policyId);
+      } else {
+        const profile = await storage.getActivePayProfileForUser(userId);
+        if (profile) {
+          policy = await storage.getOvertimePolicyById(profile.overtimePolicyId);
+        }
+      }
+
+      if (!policy) {
+        return res.json({ breakdown: null, message: "No overtime policy assigned" });
+      }
+
+      const profile = await storage.getActivePayProfileForUser(userId);
+      const baseRate = profile ? parseFloat(profile.baseHourlyRate) : 0;
+
+      if (typeof hoursWorked === 'number') {
+        const breakdown = calculateDailyPayBreakdown(hoursWorked, baseRate, policy);
+        return res.json({ breakdown });
+      }
+
+      if (Array.isArray(hoursWorked)) {
+        const result = calculateWeeklyPayBreakdown(hoursWorked, baseRate, policy);
+        return res.json(result);
+      }
+
+      res.status(400).json({ message: "hoursWorked must be a number or array of numbers" });
+    } catch (error) {
+      console.error("Error calculating overtime:", error);
+      res.status(500).json({ message: "Failed to calculate overtime" });
     }
   });
 

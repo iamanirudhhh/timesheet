@@ -111,6 +111,15 @@ export const PERMISSION_KEYS = {
   
   // User Files
   VIEW_USER_FILES: 'view_user_files',
+
+  // Overtime Policy
+  OVERTIME_POLICY_VIEW: 'overtime_policy_view',
+  OVERTIME_POLICY_EDIT: 'overtime_policy_edit',
+  OVERTIME_POLICY_ASSIGN: 'overtime_policy_assign',
+
+  // Payroll Export
+  PAYROLL_EXPORT_VIEW: 'payroll_export_view',
+  PAYROLL_EXPORT_RUN: 'payroll_export_run',
 } as const;
 
 export type PermissionKey = typeof PERMISSION_KEYS[keyof typeof PERMISSION_KEYS];
@@ -187,6 +196,13 @@ export const AUDIT_ACTIONS = {
   PRINCIPAL_FORCE_APPROVE: 'principal_force_approve',
   PRINCIPAL_FORCE_UNLOCK: 'principal_force_unlock',
   PRINCIPAL_USER_RESET: 'principal_user_reset',
+
+  // Overtime policy actions
+  OVERTIME_POLICY_CREATED: 'overtime_policy_created',
+  OVERTIME_POLICY_UPDATED: 'overtime_policy_updated',
+  OVERTIME_POLICY_DELETED: 'overtime_policy_deleted',
+  OVERTIME_POLICY_ASSIGNED: 'overtime_policy_assigned',
+  OVERTIME_POLICY_UNASSIGNED: 'overtime_policy_unassigned',
 } as const;
 
 // Settings table for admin configuration
@@ -350,6 +366,11 @@ export const timesheets = pgTable("timesheets", {
   payrollExportedBy: varchar("payroll_exported_by").references(() => users.id),
   payrollExportId: varchar("payroll_export_id"), // Reference to xeroExportLogs.id
   payrollStatus: varchar("payroll_status"), // 'pending', 'exported', 'paid'
+
+  // Overtime policy snapshot (stored at submission for historical reproducibility)
+  overtimePolicyId: varchar("overtime_policy_id"),
+  overtimePolicySnapshot: jsonb("overtime_policy_snapshot"), // Full policy config at time of submission
+  payBreakdown: jsonb("pay_breakdown"), // Calculated pay breakdown at submission
   
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
@@ -680,6 +701,91 @@ export const REMINDER_AUDIT_ACTIONS = {
   BULK_REJECT: 'bulk_reject',
   BULK_LOCK: 'bulk_lock',
 } as const;
+
+// Overtime Policies - configurable overtime calculation rules
+export const overtimePolicies = pgTable("overtime_policies", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  policyName: varchar("policy_name").notNull(),
+  ordinaryDailyHours: decimal("ordinary_daily_hours", { precision: 4, scale: 2 }).default("8.00").notNull(),
+  otBand1Hours: decimal("ot_band1_hours", { precision: 4, scale: 2 }).default("2.00").notNull(),
+  otBand1Multiplier: decimal("ot_band1_multiplier", { precision: 3, scale: 2 }).default("1.50").notNull(),
+  otBand2Multiplier: decimal("ot_band2_multiplier", { precision: 3, scale: 2 }).default("2.00").notNull(),
+  minShiftHours: decimal("min_shift_hours", { precision: 4, scale: 2 }),
+  roundingIncrement: decimal("rounding_increment", { precision: 3, scale: 2 }).default("0.25").notNull(),
+  appliesBy: varchar("applies_by").default("daily").notNull(), // 'daily' or 'weekly'
+  policyNotes: text("policy_notes"),
+  effectiveFrom: date("effective_from").notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdBy: varchar("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export type OvertimePolicy = typeof overtimePolicies.$inferSelect;
+export type InsertOvertimePolicy = typeof overtimePolicies.$inferInsert;
+
+export const insertOvertimePolicySchema = createInsertSchema(overtimePolicies).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+// Employee Pay Profiles - links employees to overtime policies
+export const employeePayProfiles = pgTable("employee_pay_profiles", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  overtimePolicyId: varchar("overtime_policy_id").notNull().references(() => overtimePolicies.id),
+  baseHourlyRate: decimal("base_hourly_rate", { precision: 8, scale: 2 }).notNull(),
+  awardTag: varchar("award_tag"),
+  agreementTag: varchar("agreement_tag"),
+  effectiveFrom: date("effective_from").notNull(),
+  effectiveTo: date("effective_to"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdBy: varchar("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export type EmployeePayProfile = typeof employeePayProfiles.$inferSelect;
+export type InsertEmployeePayProfile = typeof employeePayProfiles.$inferInsert;
+
+export const insertEmployeePayProfileSchema = createInsertSchema(employeePayProfiles).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+// Overtime applies-by modes
+export const OVERTIME_APPLIES_BY = {
+  DAILY: 'daily',
+  WEEKLY: 'weekly',
+} as const;
+
+export type OvertimeAppliesBy = typeof OVERTIME_APPLIES_BY[keyof typeof OVERTIME_APPLIES_BY];
+
+// Pay breakdown result type (output of calculation engine)
+export const payBreakdownSchema = z.object({
+  ordinaryHours: z.number(),
+  otHoursBand1: z.number(),
+  otHoursBand2: z.number(),
+  ordinaryPay: z.number(),
+  otPayBand1: z.number(),
+  otPayBand2: z.number(),
+  totalPay: z.number(),
+  payableHours: z.number(),
+  recordedHours: z.number(),
+  policyApplied: z.object({
+    policyId: z.string(),
+    policyName: z.string(),
+    ordinaryDailyHours: z.number(),
+    otBand1Hours: z.number(),
+    otBand1Multiplier: z.number(),
+    otBand2Multiplier: z.number(),
+    roundingIncrement: z.number(),
+  }),
+});
+
+export type PayBreakdown = z.infer<typeof payBreakdownSchema>;
 
 // Relations
 export const usersRelations = relations(users, ({ many }) => ({
