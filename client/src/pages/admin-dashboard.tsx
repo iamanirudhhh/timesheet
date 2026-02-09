@@ -26,6 +26,7 @@ import {
   TrendingUp,
   AlertTriangle
 } from "lucide-react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Link } from "wouter";
 import type { Timesheet, User } from "@shared/schema";
 
@@ -232,11 +233,16 @@ export default function AdminDashboard() {
       <header className="sticky top-0 z-50 bg-background border-b p-4">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/">
-              <Button variant="ghost" size="icon" data-testid="button-back">
-                <ArrowLeft className="w-5 h-5" />
-              </Button>
-            </Link>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Link href="/">
+                  <Button variant="ghost" size="icon" data-testid="button-back">
+                    <ArrowLeft className="w-5 h-5" />
+                  </Button>
+                </Link>
+              </TooltipTrigger>
+              <TooltipContent>Back to Timesheet</TooltipContent>
+            </Tooltip>
             <div>
               <h1 className="text-lg font-semibold" data-testid="text-page-title">Admin Dashboard</h1>
               <p className="text-xs text-muted-foreground">Prestige Plumbing & Drains</p>

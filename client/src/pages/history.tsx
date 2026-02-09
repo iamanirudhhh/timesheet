@@ -18,6 +18,7 @@ import {
   Calendar,
   TrendingUp
 } from "lucide-react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Link } from "wouter";
 
 const STATUS_BADGES: Record<string, { variant: "default" | "secondary" | "destructive" | "outline", label: string }> = {
@@ -118,11 +119,16 @@ export default function HistoryPage() {
       <header className="sticky top-0 z-50 bg-background border-b p-4">
         <div className="max-w-4xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/">
-              <Button variant="ghost" size="icon" data-testid="button-back">
-                <ArrowLeft className="w-5 h-5" />
-              </Button>
-            </Link>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Link href="/">
+                  <Button variant="ghost" size="icon" data-testid="button-back">
+                    <ArrowLeft className="w-5 h-5" />
+                  </Button>
+                </Link>
+              </TooltipTrigger>
+              <TooltipContent>Back to Timesheet</TooltipContent>
+            </Tooltip>
             <div>
               <h1 className="text-lg font-semibold" data-testid="text-page-title">Timesheet History</h1>
               <p className="text-xs text-muted-foreground">Prestige Plumbing & Drains</p>
@@ -255,15 +261,19 @@ export default function HistoryPage() {
                                   <Badge variant={STATUS_BADGES[ts.status]?.variant || "secondary"}>
                                     {STATUS_BADGES[ts.status]?.label || ts.status}
                                   </Badge>
-                                  <Button 
-                                    size="icon" 
-                                    variant="ghost"
-                                    onClick={() => handleExportPDF(ts.id)}
-                                    data-testid={`button-export-pdf-${ts.id}`}
-                                    title="Download PDF"
-                                  >
-                                    <Download className="w-4 h-4" />
-                                  </Button>
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <Button 
+                                        size="icon" 
+                                        variant="ghost"
+                                        onClick={() => handleExportPDF(ts.id)}
+                                        data-testid={`button-export-pdf-${ts.id}`}
+                                      >
+                                        <Download className="w-4 h-4" />
+                                      </Button>
+                                    </TooltipTrigger>
+                                    <TooltipContent>Download PDF</TooltipContent>
+                                  </Tooltip>
                                 </div>
                               </div>
                             ))}

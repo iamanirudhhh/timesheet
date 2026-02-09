@@ -15,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import { Settings, LogOut, Save, Send, Calendar, Plus, Trash2, MapPin, Shield, Crown, History, AlertTriangle, Bell, X } from "lucide-react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Link } from "wouter";
 import { USER_ROLES } from "@shared/schema";
 import { SignaturePad } from "@/components/signature-pad";
@@ -375,57 +376,79 @@ export default function TimesheetPage() {
           </div>
           <div className="flex items-center gap-2">
             {user?.role === USER_ROLES.PRINCIPAL && (
-              <Link href="/principal">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  data-testid="button-principal-dashboard"
-                  title="Principal Admin Console"
-                >
-                  <Crown className="w-4 h-4" />
-                </Button>
-              </Link>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Link href="/principal">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      data-testid="button-principal-dashboard"
+                    >
+                      <Crown className="w-4 h-4" />
+                    </Button>
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent>Principal Admin Console</TooltipContent>
+              </Tooltip>
             )}
-            <Link href="/history">
-              <Button
-                variant="ghost"
-                size="icon"
-                data-testid="button-history"
-                title="Timesheet History"
-              >
-                <History className="w-4 h-4" />
-              </Button>
-            </Link>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Link href="/history">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    data-testid="button-history"
+                  >
+                    <History className="w-4 h-4" />
+                  </Button>
+                </Link>
+              </TooltipTrigger>
+              <TooltipContent>Timesheet History</TooltipContent>
+            </Tooltip>
             {(user?.role === USER_ROLES.ADMIN || user?.role === USER_ROLES.PRINCIPAL) && (
-              <Link href="/admin">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  data-testid="button-admin-dashboard"
-                  title="Admin Dashboard"
-                >
-                  <Shield className="w-4 h-4" />
-                </Button>
-              </Link>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Link href="/admin">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      data-testid="button-admin-dashboard"
+                    >
+                      <Shield className="w-4 h-4" />
+                    </Button>
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent>Admin Dashboard</TooltipContent>
+              </Tooltip>
             )}
             {user?.isAdmin === 1 && (
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setShowSettings(true)}
-                data-testid="button-settings"
-              >
-                <Settings className="w-4 h-4" />
-              </Button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setShowSettings(true)}
+                    data-testid="button-settings"
+                  >
+                    <Settings className="w-4 h-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Settings</TooltipContent>
+              </Tooltip>
             )}
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => window.location.href = '/api/logout'}
-              data-testid="button-logout"
-            >
-              <LogOut className="w-4 h-4" />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => window.location.href = '/api/logout'}
+                  data-testid="button-logout"
+                >
+                  <LogOut className="w-4 h-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Log Out</TooltipContent>
+            </Tooltip>
           </div>
         </div>
       </header>
@@ -454,17 +477,22 @@ export default function TimesheetPage() {
                     )}
                     <span className="text-sm">{reminder.message}</span>
                   </div>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8"
-                    onClick={() => {
-                      setDismissedReminders(prev => new Set([...prev, reminder.message]));
-                    }}
-                    data-testid={`button-dismiss-reminder-${index}`}
-                  >
-                    <X className="w-4 h-4" />
-                  </Button>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8"
+                        onClick={() => {
+                          setDismissedReminders(prev => new Set([...prev, reminder.message]));
+                        }}
+                        data-testid={`button-dismiss-reminder-${index}`}
+                      >
+                        <X className="w-4 h-4" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Dismiss</TooltipContent>
+                  </Tooltip>
                 </div>
               ))}
           </div>
@@ -683,37 +711,45 @@ export default function TimesheetPage() {
                                   data-testid={`input-km-${day}-${jobIndex}`}
                                 />
                                 {jobIndex > 0 && (
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="icon"
-                                    onClick={() => handleCalculateDistance(day, jobIndex)}
-                                    title="Calculate distance from previous job"
-                                    data-testid={`button-calc-km-${day}-${jobIndex}`}
-                                  >
-                                    <MapPin className="h-4 w-4" />
-                                  </Button>
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="icon"
+                                        onClick={() => handleCalculateDistance(day, jobIndex)}
+                                        data-testid={`button-calc-km-${day}-${jobIndex}`}
+                                      >
+                                        <MapPin className="h-4 w-4" />
+                                      </Button>
+                                    </TooltipTrigger>
+                                    <TooltipContent>Calculate Distance</TooltipContent>
+                                  </Tooltip>
                                 )}
                               </div>
                             </div>
                             <div className="col-span-1">
                               {(watchedValues[day]?.jobs?.length || 0) > 1 && (
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon"
-                                  onClick={() => {
-                                    const jobs = [...(form.getValues(`${day}.jobs`) || [])];
-                                    jobs.splice(jobIndex, 1);
-                                    form.setValue(`${day}.jobs`, jobs);
-                                    // Recalculate daily total
-                                    const totalKm = jobs.reduce((sum, j) => sum + (j.kilometers || 0), 0);
-                                    form.setValue(`${day}.totalKilometers`, totalKm > 0 ? totalKm : undefined);
-                                  }}
-                                  data-testid={`button-remove-job-${day}-${jobIndex}`}
-                                >
-                                  <Trash2 className="h-4 w-4 text-destructive" />
-                                </Button>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon"
+                                      onClick={() => {
+                                        const jobs = [...(form.getValues(`${day}.jobs`) || [])];
+                                        jobs.splice(jobIndex, 1);
+                                        form.setValue(`${day}.jobs`, jobs);
+                                        const totalKm = jobs.reduce((sum, j) => sum + (j.kilometers || 0), 0);
+                                        form.setValue(`${day}.totalKilometers`, totalKm > 0 ? totalKm : undefined);
+                                      }}
+                                      data-testid={`button-remove-job-${day}-${jobIndex}`}
+                                    >
+                                      <Trash2 className="h-4 w-4 text-destructive" />
+                                    </Button>
+                                  </TooltipTrigger>
+                                  <TooltipContent>Remove Job</TooltipContent>
+                                </Tooltip>
                               )}
                             </div>
                           </div>

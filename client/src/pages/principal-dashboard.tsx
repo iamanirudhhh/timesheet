@@ -38,6 +38,7 @@ import {
   Edit
 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Link } from "wouter";
 import type { User, AuditLog, Permission } from "@shared/schema";
 import { USER_ROLES, PERMISSION_KEYS } from "@shared/schema";
@@ -515,11 +516,16 @@ export default function PrincipalDashboard() {
       <header className="sticky top-0 z-50 bg-background border-b p-4">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin">
-              <Button variant="ghost" size="icon" data-testid="button-back">
-                <ArrowLeft className="w-5 h-5" />
-              </Button>
-            </Link>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Link href="/admin">
+                  <Button variant="ghost" size="icon" data-testid="button-back">
+                    <ArrowLeft className="w-5 h-5" />
+                  </Button>
+                </Link>
+              </TooltipTrigger>
+              <TooltipContent>Back to Admin Dashboard</TooltipContent>
+            </Tooltip>
             <div>
               <h1 className="text-lg font-semibold" data-testid="text-page-title">Principal Admin Console</h1>
               <p className="text-xs text-muted-foreground">Prestige Plumbing & Drains</p>
@@ -866,22 +872,32 @@ export default function PrincipalDashboard() {
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex items-center justify-end gap-2">
-                              <Button 
-                                size="icon" 
-                                variant="ghost"
-                                onClick={() => openEditRule(rule)}
-                                data-testid={`button-edit-rule-${rule.id}`}
-                              >
-                                <Edit className="w-4 h-4" />
-                              </Button>
-                              <Button 
-                                size="icon" 
-                                variant="ghost"
-                                onClick={() => deleteRuleMutation.mutate(rule.id)}
-                                data-testid={`button-delete-rule-${rule.id}`}
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </Button>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Button 
+                                    size="icon" 
+                                    variant="ghost"
+                                    onClick={() => openEditRule(rule)}
+                                    data-testid={`button-edit-rule-${rule.id}`}
+                                  >
+                                    <Edit className="w-4 h-4" />
+                                  </Button>
+                                </TooltipTrigger>
+                                <TooltipContent>Edit Rule</TooltipContent>
+                              </Tooltip>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Button 
+                                    size="icon" 
+                                    variant="ghost"
+                                    onClick={() => deleteRuleMutation.mutate(rule.id)}
+                                    data-testid={`button-delete-rule-${rule.id}`}
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </Button>
+                                </TooltipTrigger>
+                                <TooltipContent>Delete Rule</TooltipContent>
+                              </Tooltip>
                             </div>
                           </TableCell>
                         </TableRow>
