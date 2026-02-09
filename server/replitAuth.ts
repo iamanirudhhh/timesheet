@@ -63,7 +63,45 @@ async function upsertUser(
   });
 }
 
+const DEV_USER_ID = "dev-principal-admin";
+const DEV_USER = {
+  id: DEV_USER_ID,
+  email: "admin@prestigeplumbing.com",
+  firstName: "Dev",
+  lastName: "Admin",
+  profileImageUrl: null,
+};
+
+async function setupDevAuth(app: Express) {
+  app.set("trust proxy", 1);
+  app.use(getSession());
+
+  await storage.upsertUser(DEV_USER);
+  const existingUser = await storage.getUser(DEV_USER_ID);
+  if (!existingUser || existingUser.role !== 2) {
+    await storage.updateUser(DEV_USER_ID, { role: 2, isAdmin: 1 });
+  }
+  console.log("[DEV MODE] Auto-login enabled as Principal Admin (Dev Admin)");
+
+  app.use((req: any, _res, next) => {
+    req.user = {
+      claims: { sub: DEV_USER_ID },
+      expires_at: Math.floor(Date.now() / 1000) + 86400,
+    };
+    req.isAuthenticated = () => true;
+    next();
+  });
+
+  app.get("/api/login", (_req, res) => res.redirect("/"));
+  app.get("/api/callback", (_req, res) => res.redirect("/"));
+  app.get("/api/logout", (_req, res) => res.redirect("/"));
+}
+
 export async function setupAuth(app: Express) {
+  if (process.env.DEV_MODE === "true") {
+    return setupDevAuth(app);
+  }
+
   app.set("trust proxy", 1);
   app.use(getSession());
   app.use(passport.initialize());
@@ -81,10 +119,8 @@ export async function setupAuth(app: Express) {
     verified(null, user);
   };
 
-  // Keep track of registered strategies
   const registeredStrategies = new Set<string>();
 
-  // Helper function to ensure strategy exists for a domain
   const ensureStrategy = (domain: string) => {
     const strategyName = `replitauth:${domain}`;
     if (!registeredStrategies.has(strategyName)) {
