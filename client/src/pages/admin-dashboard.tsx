@@ -71,7 +71,7 @@ export default function AdminDashboard() {
   const [notes, setNotes] = useState("");
 
   const handleLogout = () => {
-    window.location.href = "/api/auth/logout";
+    window.location.href = "/api/logout";
   };
 
   const { data: pendingTimesheets = [], isLoading: pendingLoading } = useQuery<Timesheet[]>({

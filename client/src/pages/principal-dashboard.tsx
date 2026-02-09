@@ -268,7 +268,7 @@ export default function PrincipalDashboard() {
   const [overrideAction, setOverrideAction] = useState<string>("");
 
   const handleLogout = () => {
-    window.location.href = "/api/auth/logout";
+    window.location.href = "/api/logout";
   };
 
   const { data: allUsers = [], isLoading: usersLoading } = useQuery<User[]>({
