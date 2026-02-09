@@ -8,6 +8,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { 
@@ -24,11 +26,16 @@ import {
   Download,
   FileSpreadsheet,
   TrendingUp,
-  AlertTriangle
+  AlertTriangle,
+  Briefcase,
+  Search,
+  Plus,
+  Edit,
+  ToggleLeft
 } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Link } from "wouter";
-import type { Timesheet, User } from "@shared/schema";
+import type { Timesheet, User, Job } from "@shared/schema";
 
 const USER_ROLE_LABELS: Record<number, string> = {
   0: "Employee",
@@ -52,6 +59,16 @@ export default function AdminDashboard() {
   const [rejectReason, setRejectReason] = useState("");
   const [selectedTimesheet, setSelectedTimesheet] = useState<Timesheet | null>(null);
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
+  const [jobSearchQuery, setJobSearchQuery] = useState("");
+  const [jobDialogOpen, setJobDialogOpen] = useState(false);
+  const [editingJob, setEditingJob] = useState<Job | null>(null);
+  const [jobNo, setJobNo] = useState("");
+  const [address, setAddress] = useState("");
+  const [clientName, setClientName] = useState("");
+  const [siteContact, setSiteContact] = useState("");
+  const [sitePhone, setSitePhone] = useState("");
+  const [supervisor, setSupervisor] = useState("");
+  const [notes, setNotes] = useState("");
 
   const handleLogout = () => {
     window.location.href = "/api/auth/logout";
@@ -69,6 +86,10 @@ export default function AdminDashboard() {
     queryKey: ["/api/admin/users"],
   });
 
+  const { data: allJobs = [], isLoading: jobsLoading } = useQuery<Job[]>({
+    queryKey: ["/api/admin/jobs"],
+  });
+
   const { data: workforceSummary } = useQuery<{
     totalEmployees: number;
     timesheetStats: { submitted: number; approved: number; pending: number };
@@ -80,6 +101,7 @@ export default function AdminDashboard() {
   });
 
   const [selectedForExport, setSelectedForExport] = useState<string[]>([]);
+  const [selectedForBulkApprove, setSelectedForBulkApprove] = useState<string[]>([]);
 
   const handleExportCSV = async () => {
     if (selectedForExport.length === 0) {
@@ -158,6 +180,21 @@ export default function AdminDashboard() {
     },
   });
 
+  const bulkApproveMutation = useMutation({
+    mutationFn: async (timesheetIds: string[]) => {
+      return apiRequest("POST", "/api/admin/timesheets/bulk-approve", { timesheetIds });
+    },
+    onSuccess: (data: any) => {
+      toast({ title: "Bulk Approve Complete", description: `${data.approved} of ${data.total} timesheets approved.` });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/timesheets"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/timesheets/pending"] });
+      setSelectedForBulkApprove([]);
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to bulk approve timesheets.", variant: "destructive" });
+    },
+  });
+
   const rejectMutation = useMutation({
     mutationFn: async ({ timesheetId, reason }: { timesheetId: string; reason: string }) => {
       return apiRequest("POST", `/api/admin/timesheets/${timesheetId}/reject`, { reason });
@@ -188,6 +225,93 @@ export default function AdminDashboard() {
     onError: () => {
       toast({ title: "Error", description: "Failed to update timesheet lock status.", variant: "destructive" });
     },
+  });
+
+  const openJobDialog = (job?: Job) => {
+    if (job) {
+      setEditingJob(job);
+      setJobNo(job.jobNo);
+      setAddress(job.address);
+      setClientName(job.clientName || "");
+      setSiteContact(job.siteContact || "");
+      setSitePhone(job.sitePhone || "");
+      setSupervisor(job.supervisor || "");
+      setNotes(job.notes || "");
+    } else {
+      setEditingJob(null);
+      setJobNo("");
+      setAddress("");
+      setClientName("");
+      setSiteContact("");
+      setSitePhone("");
+      setSupervisor("");
+      setNotes("");
+    }
+    setJobDialogOpen(true);
+  };
+
+  const createJobMutation = useMutation({
+    mutationFn: async (data: { jobNo: string; address: string; clientName: string; siteContact: string; sitePhone: string; supervisor: string; notes: string }) => {
+      return apiRequest("POST", "/api/admin/jobs", data);
+    },
+    onSuccess: () => {
+      toast({ title: "Job Created", description: "The job has been created successfully." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/jobs"] });
+      setJobDialogOpen(false);
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to create job.", variant: "destructive" });
+    },
+  });
+
+  const updateJobMutation = useMutation({
+    mutationFn: async ({ id, data }: { id: string; data: Record<string, any> }) => {
+      return apiRequest("PATCH", `/api/admin/jobs/${id}`, data);
+    },
+    onSuccess: () => {
+      toast({ title: "Job Updated", description: "The job has been updated successfully." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/jobs"] });
+      setJobDialogOpen(false);
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to update job.", variant: "destructive" });
+    },
+  });
+
+  const handleSaveJob = () => {
+    if (!jobNo.trim() || !address.trim()) {
+      toast({ title: "Error", description: "Job No and Address are required.", variant: "destructive" });
+      return;
+    }
+    const data = { jobNo, address, clientName, siteContact, sitePhone, supervisor, notes };
+    if (editingJob) {
+      updateJobMutation.mutate({ id: editingJob.id, data });
+    } else {
+      createJobMutation.mutate(data);
+    }
+  };
+
+  const toggleJobActiveMutation = useMutation({
+    mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => {
+      return apiRequest("PATCH", `/api/admin/jobs/${id}`, { isActive });
+    },
+    onSuccess: (_, variables) => {
+      toast({ title: variables.isActive ? "Job Enabled" : "Job Disabled", description: `The job has been ${variables.isActive ? 'enabled' : 'disabled'}.` });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/jobs"] });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to update job status.", variant: "destructive" });
+    },
+  });
+
+  const filteredJobs = allJobs.filter((job) => {
+    if (!jobSearchQuery) return true;
+    const q = jobSearchQuery.toLowerCase();
+    return (
+      job.jobNo.toLowerCase().includes(q) ||
+      job.address.toLowerCase().includes(q) ||
+      (job.clientName && job.clientName.toLowerCase().includes(q))
+    );
   });
 
   const handleReject = () => {
@@ -308,7 +432,7 @@ export default function AdminDashboard() {
         </div>
 
         <Tabs defaultValue="pending" className="w-full">
-          <TabsList className="grid w-full grid-cols-4">
+          <TabsList className="grid w-full grid-cols-5">
             <TabsTrigger value="pending" data-testid="tab-pending">
               Pending ({pendingCount})
             </TabsTrigger>
@@ -320,6 +444,9 @@ export default function AdminDashboard() {
             </TabsTrigger>
             <TabsTrigger value="users" data-testid="tab-users">
               Users ({allUsers.length})
+            </TabsTrigger>
+            <TabsTrigger value="jobs" data-testid="tab-jobs">
+              Jobs ({allJobs.length})
             </TabsTrigger>
           </TabsList>
 
@@ -340,10 +467,37 @@ export default function AdminDashboard() {
                     No timesheets pending approval
                   </p>
                 ) : (
+                  <>
+                  {selectedForBulkApprove.length > 0 && (
+                    <div className="flex items-center gap-3 mb-3 p-2 bg-muted rounded-md">
+                      <span className="text-sm text-muted-foreground">{selectedForBulkApprove.length} selected</span>
+                      <Button
+                        size="sm"
+                        onClick={() => bulkApproveMutation.mutate(selectedForBulkApprove)}
+                        disabled={bulkApproveMutation.isPending}
+                        data-testid="button-bulk-approve"
+                      >
+                        <CheckCircle className="w-4 h-4 mr-1" />
+                        {bulkApproveMutation.isPending ? "Approving..." : "Approve Selected"}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setSelectedForBulkApprove([])} data-testid="button-clear-selection">
+                        Clear
+                      </Button>
+                    </div>
+                  )}
                   <div className="overflow-x-auto">
                     <Table>
                       <TableHeader>
                         <TableRow>
+                          <TableHead className="w-10">
+                            <Checkbox
+                              checked={selectedForBulkApprove.length === pendingTimesheets.length && pendingTimesheets.length > 0}
+                              onCheckedChange={(checked) => {
+                                setSelectedForBulkApprove(checked ? pendingTimesheets.map(t => t.id) : []);
+                              }}
+                              data-testid="checkbox-select-all-pending"
+                            />
+                          </TableHead>
                           <TableHead>Employee</TableHead>
                           <TableHead>Week Ending</TableHead>
                           <TableHead>Submitted</TableHead>
@@ -354,6 +508,17 @@ export default function AdminDashboard() {
                       <TableBody>
                         {pendingTimesheets.map((timesheet) => (
                           <TableRow key={timesheet.id} data-testid={`row-pending-${timesheet.id}`}>
+                            <TableCell>
+                              <Checkbox
+                                checked={selectedForBulkApprove.includes(timesheet.id)}
+                                onCheckedChange={(checked) => {
+                                  setSelectedForBulkApprove(prev =>
+                                    checked ? [...prev, timesheet.id] : prev.filter(id => id !== timesheet.id)
+                                  );
+                                }}
+                                data-testid={`checkbox-pending-${timesheet.id}`}
+                              />
+                            </TableCell>
                             <TableCell className="font-medium">{timesheet.employeeName}</TableCell>
                             <TableCell>{formatDate(timesheet.weekEnding)}</TableCell>
                             <TableCell>{formatDate(timesheet.submittedAt)}</TableCell>
@@ -389,6 +554,7 @@ export default function AdminDashboard() {
                       </TableBody>
                     </Table>
                   </div>
+                  </>
                 )}
               </CardContent>
             </Card>
@@ -683,8 +849,161 @@ export default function AdminDashboard() {
               </CardContent>
             </Card>
           </TabsContent>
+
+          <TabsContent value="jobs" className="mt-4">
+            <Card>
+              <CardHeader>
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <CardTitle className="flex items-center gap-2">
+                      <Briefcase className="w-5 h-5" />
+                      Job Management
+                    </CardTitle>
+                    <CardDescription>Create and manage job files</CardDescription>
+                  </div>
+                  <Button onClick={() => openJobDialog()} data-testid="button-create-job">
+                    <Plus className="w-4 h-4 mr-2" />
+                    Create Job
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent>
+                <div className="mb-4 relative">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input
+                    placeholder="Search by Job No, Address, or Client Name..."
+                    value={jobSearchQuery}
+                    onChange={(e) => setJobSearchQuery(e.target.value)}
+                    className="pl-9"
+                    data-testid="input-job-search"
+                  />
+                </div>
+                {jobsLoading ? (
+                  <p className="text-center py-8 text-muted-foreground">Loading...</p>
+                ) : filteredJobs.length === 0 ? (
+                  <p className="text-center py-8 text-muted-foreground" data-testid="text-no-jobs">
+                    {jobSearchQuery ? "No jobs match your search" : "No jobs found"}
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Job No</TableHead>
+                          <TableHead>Address</TableHead>
+                          <TableHead>Client/Builder</TableHead>
+                          <TableHead>Site Contact</TableHead>
+                          <TableHead>Status</TableHead>
+                          <TableHead className="text-right">Actions</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {filteredJobs.map((job) => (
+                          <TableRow key={job.id} data-testid={`row-job-${job.id}`}>
+                            <TableCell className="font-medium" data-testid={`text-job-no-${job.id}`}>{job.jobNo}</TableCell>
+                            <TableCell data-testid={`text-job-address-${job.id}`}>{job.address}</TableCell>
+                            <TableCell data-testid={`text-job-client-${job.id}`}>{job.clientName || "-"}</TableCell>
+                            <TableCell data-testid={`text-job-contact-${job.id}`}>{job.siteContact || "-"}</TableCell>
+                            <TableCell>
+                              <Badge variant={job.isActive ? "outline" : "destructive"} data-testid={`badge-job-status-${job.id}`}>
+                                {job.isActive ? "Active" : "Disabled"}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <div className="flex items-center justify-end gap-2">
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <Button
+                                      size="icon"
+                                      variant="outline"
+                                      onClick={() => openJobDialog(job)}
+                                      data-testid={`button-edit-job-${job.id}`}
+                                    >
+                                      <Edit className="w-4 h-4" />
+                                    </Button>
+                                  </TooltipTrigger>
+                                  <TooltipContent>Edit Job</TooltipContent>
+                                </Tooltip>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <Button
+                                      size="icon"
+                                      variant={job.isActive ? "outline" : "default"}
+                                      onClick={() => toggleJobActiveMutation.mutate({ id: job.id, isActive: !job.isActive })}
+                                      disabled={toggleJobActiveMutation.isPending}
+                                      data-testid={`button-toggle-job-${job.id}`}
+                                    >
+                                      <ToggleLeft className="w-4 h-4" />
+                                    </Button>
+                                  </TooltipTrigger>
+                                  <TooltipContent>{job.isActive ? "Disable Job" : "Enable Job"}</TooltipContent>
+                                </Tooltip>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
         </Tabs>
       </main>
+
+      <Dialog open={jobDialogOpen} onOpenChange={setJobDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{editingJob ? "Edit Job" : "Create Job"}</DialogTitle>
+            <DialogDescription>
+              {editingJob ? "Update the job details below." : "Enter the details for the new job."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div>
+              <label className="text-sm font-medium">Job No *</label>
+              <Input value={jobNo} onChange={(e) => setJobNo(e.target.value)} placeholder="e.g. J-001" data-testid="input-job-no" />
+            </div>
+            <div>
+              <label className="text-sm font-medium">Address *</label>
+              <Input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Job site address" data-testid="input-job-address" />
+            </div>
+            <div>
+              <label className="text-sm font-medium">Client Name</label>
+              <Input value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Client or builder name" data-testid="input-job-client-name" />
+            </div>
+            <div>
+              <label className="text-sm font-medium">Site Contact</label>
+              <Input value={siteContact} onChange={(e) => setSiteContact(e.target.value)} placeholder="On-site contact person" data-testid="input-job-site-contact" />
+            </div>
+            <div>
+              <label className="text-sm font-medium">Site Phone</label>
+              <Input value={sitePhone} onChange={(e) => setSitePhone(e.target.value)} placeholder="Contact phone number" data-testid="input-job-site-phone" />
+            </div>
+            <div>
+              <label className="text-sm font-medium">Supervisor</label>
+              <Input value={supervisor} onChange={(e) => setSupervisor(e.target.value)} placeholder="Assigned supervisor" data-testid="input-job-supervisor" />
+            </div>
+            <div>
+              <label className="text-sm font-medium">Notes</label>
+              <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Additional notes..." data-testid="input-job-notes" />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setJobDialogOpen(false)} data-testid="button-cancel-job">
+              Cancel
+            </Button>
+            <Button
+              onClick={handleSaveJob}
+              disabled={createJobMutation.isPending || updateJobMutation.isPending}
+              data-testid="button-save-job"
+            >
+              {(createJobMutation.isPending || updateJobMutation.isPending) ? "Saving..." : editingJob ? "Update Job" : "Create Job"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={rejectDialogOpen} onOpenChange={setRejectDialogOpen}>
         <DialogContent>

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -14,13 +14,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
-import { Settings, LogOut, Save, Send, Calendar, Plus, Trash2, MapPin, Shield, Crown, History, AlertTriangle, Bell, X } from "lucide-react";
+import { Settings, LogOut, Save, Send, Calendar, Plus, Trash2, MapPin, Shield, Crown, History, AlertTriangle, Bell, X, ExternalLink, ChevronDown } from "lucide-react";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Link } from "wouter";
 import { USER_ROLES } from "@shared/schema";
 import { SignaturePad } from "@/components/signature-pad";
 import { FileAttachments, type Attachment } from "@/components/file-attachments";
-import type { DailyEntry } from "@shared/schema";
+import type { DailyEntry, Job } from "@shared/schema";
 
 // Helper to safely convert to number or undefined
 const toNumberOrUndefined = (val: any): number | undefined => {
@@ -102,6 +104,26 @@ const DAY_LABELS = {
   sunday: 'Sunday',
 };
 
+const DAY_SHORT_LABELS: Record<string, string> = {
+  monday: 'Mon',
+  tuesday: 'Tue',
+  wednesday: 'Wed',
+  thursday: 'Thu',
+  friday: 'Fri',
+  saturday: 'Sat',
+  sunday: 'Sun',
+};
+
+const DAY_OFFSETS: Record<string, number> = {
+  monday: 6,
+  tuesday: 5,
+  wednesday: 4,
+  thursday: 3,
+  friday: 2,
+  saturday: 1,
+  sunday: 0,
+};
+
 const LEAVE_TYPES = [
   { value: 'none', label: 'Working' },
   { value: 'sick', label: 'Sick Leave' },
@@ -151,6 +173,39 @@ export default function TimesheetPage() {
   const { toast } = useToast();
   const [showSettings, setShowSettings] = useState(false);
   const [dismissedReminders, setDismissedReminders] = useState<Set<string>>(new Set());
+  const [jobSuggestions, setJobSuggestions] = useState<Record<string, Job[]>>({});
+  const [expandedDays, setExpandedDays] = useState<Set<string>>(new Set(DAYS));
+
+  const handleAddressLookup = async (day: string, jobIndex: number, address: string) => {
+    if (!address.trim()) return;
+    const key = `${day}-${jobIndex}`;
+    try {
+      const response = await fetch(`/api/jobs/lookup?address=${encodeURIComponent(address)}`, { credentials: 'include' });
+      if (!response.ok) return;
+      const data = await response.json();
+      const matches: Job[] = data.matches || data || [];
+      if (matches.length === 1) {
+        const jobs = [...(form.getValues(`${day as typeof DAYS[number]}.jobs`) || [])];
+        jobs[jobIndex] = { ...jobs[jobIndex], jobNo: matches[0].jobNo };
+        form.setValue(`${day as typeof DAYS[number]}.jobs`, jobs);
+        setJobSuggestions((prev) => { const next = { ...prev }; delete next[key]; return next; });
+      } else if (matches.length > 1) {
+        setJobSuggestions((prev) => ({ ...prev, [key]: matches }));
+      } else {
+        setJobSuggestions((prev) => { const next = { ...prev }; delete next[key]; return next; });
+      }
+    } catch {
+      // silently fail
+    }
+    // Auto-calculate KM from previous job (same day)
+    if (jobIndex > 0) {
+      const jobs = form.getValues(`${day as typeof DAYS[number]}.jobs`) || [];
+      const prevJob = jobs[jobIndex - 1];
+      if (prevJob?.location && address.trim()) {
+        handleCalculateDistance(day as typeof DAYS[number], jobIndex);
+      }
+    }
+  };
 
   const { data: remindersData } = useQuery<RemindersData>({
     queryKey: ["/api/timesheets/reminders"],
@@ -183,6 +238,60 @@ export default function TimesheetPage() {
   });
 
   const watchedValues = form.watch();
+  const [draftRestored, setDraftRestored] = useState(false);
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const DRAFT_STORAGE_KEY = `timesheet-draft-${user?.id || 'anon'}`;
+
+  // Restore draft from localStorage on mount
+  useEffect(() => {
+    if (draftRestored) return;
+    try {
+      const saved = localStorage.getItem(DRAFT_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') {
+          const safeKeys = ['employeeName', 'weekEnding', 'comments', 'productivity', 'totalKilometers',
+            ...DAYS.map(d => d)] as const;
+          let restored = false;
+          for (const key of safeKeys) {
+            if (key in parsed && parsed[key] !== undefined && parsed[key] !== null) {
+              form.setValue(key as any, parsed[key], { shouldDirty: false });
+              restored = true;
+            }
+          }
+          if (restored) {
+            toast({ title: "Draft Restored", description: "Your unsaved timesheet draft has been restored." });
+          }
+        }
+      }
+    } catch (e) {
+      localStorage.removeItem(DRAFT_STORAGE_KEY);
+    }
+    setDraftRestored(true);
+  }, [DRAFT_STORAGE_KEY, draftRestored]);
+
+  // Debounced autosave to localStorage
+  useEffect(() => {
+    if (!draftRestored) return;
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    autosaveTimerRef.current = setTimeout(() => {
+      try {
+        const values = form.getValues();
+        localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(values));
+      } catch (e) {
+        // Ignore storage errors
+      }
+    }, 2000);
+    return () => {
+      if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    };
+  }, [watchedValues, draftRestored, DRAFT_STORAGE_KEY]);
+
+  // Clear draft after successful submission
+  const clearDraft = useCallback(() => {
+    localStorage.removeItem(DRAFT_STORAGE_KEY);
+  }, [DRAFT_STORAGE_KEY]);
 
   // Auto-calculate hours when start/finish times or lunch break change
   useEffect(() => {
@@ -227,6 +336,7 @@ export default function TimesheetPage() {
       return await apiRequest('POST', '/api/timesheets/draft', { ...data, status: 'draft' });
     },
     onSuccess: () => {
+      clearDraft();
       toast({
         title: "Draft Saved",
         description: "Your timesheet has been saved as a draft.",
@@ -326,6 +436,7 @@ export default function TimesheetPage() {
       return await apiRequest('POST', '/api/timesheets/submit', { ...data, status: 'submitted' });
     },
     onSuccess: () => {
+      clearDraft();
       toast({
         title: "Timesheet Submitted",
         description: "Your timesheet has been submitted successfully.",
@@ -541,15 +652,46 @@ export default function TimesheetPage() {
                 <CardTitle>Daily Time Entries</CardTitle>
                 <CardDescription>Enter your hours, job details, travel, and leave for each day</CardDescription>
               </CardHeader>
-              <CardContent className="space-y-6">
-                {DAYS.map((day) => (
-                  <div key={day} className="space-y-4">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline" className="min-w-[100px]">
-                        {DAY_LABELS[day]}
-                      </Badge>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pl-0 md:pl-4">
+              <CardContent className="space-y-3">
+                {DAYS.map((day) => {
+                  const weekEndingStr = watchedValues.weekEnding;
+                  let dateForDay = '';
+                  if (weekEndingStr) {
+                    const we = new Date(weekEndingStr + 'T00:00:00');
+                    const dayDate = new Date(we);
+                    dayDate.setDate(we.getDate() - DAY_OFFSETS[day]);
+                    dateForDay = dayDate.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
+                  }
+                  const dayEntry = watchedValues[day];
+                  const leaveLabel = LEAVE_TYPES.find(lt => lt.value === dayEntry?.leaveType)?.label;
+                  return (
+                  <Collapsible
+                    key={day}
+                    open={expandedDays.has(day)}
+                    onOpenChange={(open) => {
+                      const newExpanded = new Set(expandedDays);
+                      if (open) newExpanded.add(day); else newExpanded.delete(day);
+                      setExpandedDays(newExpanded);
+                    }}
+                  >
+                    <CollapsibleTrigger asChild>
+                      <div className="flex items-center justify-between gap-3 p-3 cursor-pointer hover-elevate rounded-md bg-muted/30" data-testid={`collapsible-trigger-${day}`}>
+                        <div className="flex items-center gap-3">
+                          <span className="font-semibold text-sm">{DAY_SHORT_LABELS[day]}</span>
+                          {dateForDay && <span className="text-xs text-muted-foreground">{dateForDay}</span>}
+                        </div>
+                        <div className="flex items-center gap-3">
+                          {dayEntry?.hours ? (
+                            <Badge variant="secondary">{dayEntry.hours}h</Badge>
+                          ) : dayEntry?.leaveType && dayEntry?.leaveType !== 'none' ? (
+                            <Badge variant="outline">{leaveLabel}</Badge>
+                          ) : null}
+                          <ChevronDown className={cn("h-4 w-4 transition-transform", expandedDays.has(day) && "rotate-180")} />
+                        </div>
+                      </div>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-3">
                       <FormField
                         control={form.control}
                         name={`${day}.leaveType`}
@@ -645,9 +787,8 @@ export default function TimesheetPage() {
                         )}
                       />
                       
-                      {/* Multiple Jobs Section */}
                       <div className="md:col-span-3 space-y-2">
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
                           <label className="text-xs font-medium">Jobs & Kilometers</label>
                           <Button
                             type="button"
@@ -679,16 +820,56 @@ export default function TimesheetPage() {
                             </div>
                             <div className="col-span-5">
                               <label className="text-xs font-medium">Location</label>
-                              <Input
-                                value={job?.location || ''}
-                                onChange={(e) => {
-                                  const jobs = [...(form.getValues(`${day}.jobs`) || [])];
-                                  jobs[jobIndex] = { ...jobs[jobIndex], location: e.target.value };
-                                  form.setValue(`${day}.jobs`, jobs);
-                                }}
-                                placeholder="Address or location"
-                                data-testid={`input-location-${day}-${jobIndex}`}
-                              />
+                              <div className="flex gap-1">
+                                <Input
+                                  value={job?.location || ''}
+                                  onChange={(e) => {
+                                    const jobs = [...(form.getValues(`${day}.jobs`) || [])];
+                                    jobs[jobIndex] = { ...jobs[jobIndex], location: e.target.value };
+                                    form.setValue(`${day}.jobs`, jobs);
+                                  }}
+                                  onBlur={(e) => handleAddressLookup(day, jobIndex, e.target.value)}
+                                  placeholder="Address or location"
+                                  data-testid={`input-location-${day}-${jobIndex}`}
+                                />
+                                {job?.location && (
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="icon"
+                                        onClick={() => window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(job.location || '')}`, '_blank')}
+                                        data-testid={`button-open-maps-${day}-${jobIndex}`}
+                                      >
+                                        <ExternalLink className="h-4 w-4" />
+                                      </Button>
+                                    </TooltipTrigger>
+                                    <TooltipContent>Open in Maps</TooltipContent>
+                                  </Tooltip>
+                                )}
+                              </div>
+                              {jobSuggestions[`${day}-${jobIndex}`] && jobSuggestions[`${day}-${jobIndex}`].length > 1 && (
+                                <div className="mt-1">
+                                  <select
+                                    className="w-full text-xs border rounded-md p-1 bg-background"
+                                    defaultValue=""
+                                    onChange={(e) => {
+                                      if (!e.target.value) return;
+                                      const jobs = [...(form.getValues(`${day}.jobs`) || [])];
+                                      jobs[jobIndex] = { ...jobs[jobIndex], jobNo: e.target.value };
+                                      form.setValue(`${day}.jobs`, jobs);
+                                      setJobSuggestions((prev) => { const next = { ...prev }; delete next[`${day}-${jobIndex}`]; return next; });
+                                    }}
+                                    data-testid={`select-job-suggestion-${day}-${jobIndex}`}
+                                  >
+                                    <option value="">Select a matching job...</option>
+                                    {jobSuggestions[`${day}-${jobIndex}`].map((j) => (
+                                      <option key={j.id} value={j.jobNo}>{j.jobNo} - {j.address}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                              )}
                             </div>
                             <div className="col-span-2">
                               <label className="text-xs font-medium">Km</label>
@@ -702,7 +883,6 @@ export default function TimesheetPage() {
                                     const jobs = [...(form.getValues(`${day}.jobs`) || [])];
                                     jobs[jobIndex] = { ...jobs[jobIndex], kilometers: e.target.value ? Math.round(parseInt(e.target.value)) : undefined };
                                     form.setValue(`${day}.jobs`, jobs);
-                                    // Recalculate daily total
                                     const totalKm = jobs.reduce((sum, j) => sum + (j.kilometers || 0), 0);
                                     form.setValue(`${day}.totalKilometers`, totalKm > 0 ? totalKm : undefined);
                                   }}
@@ -786,138 +966,14 @@ export default function TimesheetPage() {
                           );
                         }}
                       />
-                    </div>
-                    {day !== 'sunday' && <Separator />}
-                  </div>
-                ))}
+                      </div>
+                    </CollapsibleContent>
+                  </Collapsible>
+                  );
+                })}
               </CardContent>
             </Card>
 
-            {/* Office Use Section - Admin Only */}
-            {user?.isAdmin === 1 && (
-            <Card>
-              <CardHeader>
-                <CardTitle>Office Use</CardTitle>
-                <CardDescription>Administrative tracking (admin only)</CardDescription>
-              </CardHeader>
-              <CardContent className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                <FormField
-                  control={form.control}
-                  name="totalHours"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="text-xs">Total Hrs</FormLabel>
-                      <FormControl>
-                        <Input 
-                          type="number" 
-                          step="0.01"
-                          {...field}
-                          value={field.value ?? ''}
-                          onChange={(e) => field.onChange(e.target.value)}
-                          data-testid="input-total-hours"
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="overtimeR1"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="text-xs">O/T R1</FormLabel>
-                      <FormControl>
-                        <Input 
-                          type="number" 
-                          step="0.01"
-                          {...field}
-                          value={field.value ?? ''}
-                          onChange={(e) => field.onChange(e.target.value)}
-                          data-testid="input-overtime-r1"
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="overtimeR2"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="text-xs">O/T R2</FormLabel>
-                      <FormControl>
-                        <Input 
-                          type="number" 
-                          step="0.01"
-                          {...field}
-                          value={field.value ?? ''}
-                          onChange={(e) => field.onChange(e.target.value)}
-                          data-testid="input-overtime-r2"
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="sickLeave"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="text-xs">Sick Leave</FormLabel>
-                      <FormControl>
-                        <Input 
-                          type="number" 
-                          step="0.01"
-                          {...field}
-                          value={field.value ?? ''}
-                          onChange={(e) => field.onChange(e.target.value)}
-                          data-testid="input-sick-leave"
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="rdo"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="text-xs">RDO/TOIL</FormLabel>
-                      <FormControl>
-                        <Input 
-                          type="number" 
-                          step="0.01"
-                          {...field}
-                          value={field.value ?? ''}
-                          onChange={(e) => field.onChange(e.target.value)}
-                          data-testid="input-rdo"
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="annualLeave"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="text-xs">Annual Leave</FormLabel>
-                      <FormControl>
-                        <Input 
-                          type="number" 
-                          step="0.01"
-                          {...field}
-                          value={field.value ?? ''}
-                          onChange={(e) => field.onChange(e.target.value)}
-                          data-testid="input-annual-leave"
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-              </CardContent>
-            </Card>
-            )}
 
             {/* Bottom Section */}
             <Card>
@@ -926,6 +982,7 @@ export default function TimesheetPage() {
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {user?.productivityEnabled && (
                   <FormField
                     control={form.control}
                     name="productivity"
@@ -938,6 +995,7 @@ export default function TimesheetPage() {
                       </FormItem>
                     )}
                   />
+                  )}
                   <FormField
                     control={form.control}
                     name="totalKilometers"

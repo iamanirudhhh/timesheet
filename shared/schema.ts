@@ -52,6 +52,7 @@ export const users = pgTable("users", {
   xeroEmployeeId: varchar("xero_employee_id"), // Linked Xero Employee ID
   xeroLinkedAt: timestamp("xero_linked_at"), // When the Xero link was established
   xeroLinkedBy: varchar("xero_linked_by"), // Who linked the Xero account (principal only)
+  productivityEnabled: boolean("productivity_enabled").default(false).notNull(),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -511,6 +512,101 @@ export const reminderLogs = pgTable("reminder_logs", {
 export type ReminderLog = typeof reminderLogs.$inferSelect;
 export type InsertReminderLog = typeof reminderLogs.$inferInsert;
 
+// Jobs table - job file entity for admin management
+export const jobs = pgTable("jobs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  jobNo: varchar("job_no").notNull().unique(),
+  address: text("address").notNull(),
+  normalizedAddress: text("normalized_address").notNull(),
+  clientName: varchar("client_name"),
+  siteContact: varchar("site_contact"),
+  sitePhone: varchar("site_phone"),
+  supervisor: varchar("supervisor"),
+  notes: text("notes"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdBy: varchar("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export type Job = typeof jobs.$inferSelect;
+export type InsertJob = typeof jobs.$inferInsert;
+
+export const insertJobSchema = createInsertSchema(jobs).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+// Distance Cache - store distance results per origin/destination pair
+export const distanceCache = pgTable("distance_cache", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  fromAddress: text("from_address").notNull(),
+  toAddress: text("to_address").notNull(),
+  normalizedFrom: text("normalized_from").notNull(),
+  normalizedTo: text("normalized_to").notNull(),
+  distanceKm: decimal("distance_km", { precision: 7, scale: 1 }).notNull(),
+  durationMinutes: integer("duration_minutes"),
+  fetchedAt: timestamp("fetched_at").defaultNow(),
+});
+
+export type DistanceCache = typeof distanceCache.$inferSelect;
+export type InsertDistanceCache = typeof distanceCache.$inferInsert;
+
+// Reminder Schedules - multiple independent reminder configurations
+export const reminderSchedules = pgTable("reminder_schedules", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: varchar("name").notNull(),
+  isEnabled: boolean("is_enabled").default(true).notNull(),
+  days: jsonb("days").notNull(), // Array of day numbers [0-6] (0=Sunday, 5=Friday)
+  time: varchar("time").default("17:00").notNull(), // 24-hour format
+  timezone: varchar("timezone").default("Australia/Sydney").notNull(),
+  targetGroup: varchar("target_group").default("all").notNull(), // 'all', 'specific'
+  targetUserIds: jsonb("target_user_ids"), // Array of user IDs if targetGroup='specific'
+  isEscalation: boolean("is_escalation").default(false).notNull(),
+  templateType: varchar("template_type"), // 'standard', 'strict', 'payroll'
+  createdBy: varchar("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export type ReminderSchedule = typeof reminderSchedules.$inferSelect;
+export type InsertReminderSchedule = typeof reminderSchedules.$inferInsert;
+
+export const insertReminderScheduleSchema = createInsertSchema(reminderSchedules).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+// Role Templates - predefined permission sets
+export const roleTemplates = pgTable("role_templates", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: varchar("name").notNull().unique(),
+  description: text("description"),
+  permissions: jsonb("permissions").notNull(), // Array of permission keys
+  isDefault: boolean("is_default").default(false).notNull(),
+  createdBy: varchar("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export type RoleTemplate = typeof roleTemplates.$inferSelect;
+export type InsertRoleTemplate = typeof roleTemplates.$inferInsert;
+
+export const insertRoleTemplateSchema = createInsertSchema(roleTemplates).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+// Reminder template types
+export const REMINDER_TEMPLATES = {
+  STANDARD: 'standard',
+  STRICT: 'strict',
+  PAYROLL: 'payroll',
+} as const;
+
 // Add audit actions for new features
 export const REMINDER_AUDIT_ACTIONS = {
   REMINDER_SENT: 'reminder_sent',
@@ -521,6 +617,13 @@ export const REMINDER_AUDIT_ACTIONS = {
   COMPLIANCE_RULE_UPDATED: 'compliance_rule_updated',
   COMPLIANCE_VIOLATION_FLAGGED: 'compliance_violation_flagged',
   COMPLIANCE_VIOLATION_ACKNOWLEDGED: 'compliance_violation_acknowledged',
+  JOB_CREATED: 'job_created',
+  JOB_UPDATED: 'job_updated',
+  JOB_DISABLED: 'job_disabled',
+  ROLE_TEMPLATE_APPLIED: 'role_template_applied',
+  BULK_APPROVE: 'bulk_approve',
+  BULK_REJECT: 'bulk_reject',
+  BULK_LOCK: 'bulk_lock',
 } as const;
 
 // Relations

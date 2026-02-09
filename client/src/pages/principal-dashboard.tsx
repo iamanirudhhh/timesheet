@@ -41,7 +41,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Link } from "wouter";
 import type { User, AuditLog, Permission } from "@shared/schema";
-import { USER_ROLES, PERMISSION_KEYS } from "@shared/schema";
+import { USER_ROLES, PERMISSION_KEYS, XERO_TIMESHEET_CATEGORIES } from "@shared/schema";
 
 const USER_ROLE_LABELS: Record<number, string> = {
   0: "Employee",
@@ -98,6 +98,162 @@ const ACTION_LABELS: Record<string, string> = {
   timesheet_exported: "Timesheet Exported",
   timesheet_emailed: "Timesheet Emailed",
 };
+
+const CATEGORY_LABELS: Record<string, string> = {
+  ordinary_hours: "Ordinary Hours",
+  overtime_1_5x: "Overtime (1.5x)",
+  overtime_2x: "Overtime (2x)",
+  saturday: "Saturday",
+  sunday: "Sunday",
+  public_holiday: "Public Holiday",
+  annual_leave: "Annual Leave",
+  sick_leave: "Sick Leave",
+  personal_leave: "Personal Leave",
+  rdo: "RDO",
+  workers_comp: "Workers Comp",
+  injury_leave: "Injury Leave",
+  travel_allowance: "Travel Allowance",
+  site_allowance: "Site Allowance",
+  tool_allowance: "Tool Allowance",
+};
+
+function PayItemMappingsSection() {
+  const { toast } = useToast();
+  const allCategories = Object.values(XERO_TIMESHEET_CATEGORIES);
+
+  const { data: mappings = [], isLoading } = useQuery<any[]>({
+    queryKey: ["/api/admin/xero/pay-items"],
+  });
+
+  const [editingCategory, setEditingCategory] = useState<string | null>(null);
+  const [earningsRateId, setEarningsRateId] = useState("");
+  const [earningsRateName, setEarningsRateName] = useState("");
+
+  const saveMappingMutation = useMutation({
+    mutationFn: async (data: { timesheetCategory: string; xeroEarningsRateId: string; xeroEarningsRateName: string }) => {
+      return apiRequest("POST", "/api/admin/xero/pay-items", data);
+    },
+    onSuccess: () => {
+      toast({ title: "Mapping Saved", description: "Pay item mapping has been updated." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/xero/pay-items"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/xero/payroll-readiness"] });
+      setEditingCategory(null);
+      setEarningsRateId("");
+      setEarningsRateName("");
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to save mapping.", variant: "destructive" });
+    },
+  });
+
+  if (isLoading) return <p className="text-center py-4 text-muted-foreground">Loading mappings...</p>;
+
+  const mappingsByCategory = new Map(mappings.map((m: any) => [m.timesheetCategory, m]));
+  const unmappedCount = allCategories.filter(c => !mappingsByCategory.has(c)).length;
+
+  return (
+    <div className="space-y-4">
+      {unmappedCount > 0 && (
+        <div className="p-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-md">
+          <p className="text-sm text-amber-800 dark:text-amber-200">
+            {unmappedCount} categor{unmappedCount === 1 ? 'y' : 'ies'} not yet mapped. Payroll export will be blocked until all categories are mapped.
+          </p>
+        </div>
+      )}
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Timesheet Category</TableHead>
+            <TableHead>Xero Earnings Rate</TableHead>
+            <TableHead>Rate ID</TableHead>
+            <TableHead className="text-right">Actions</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {allCategories.map((category) => {
+            const mapping = mappingsByCategory.get(category);
+            const isEditing = editingCategory === category;
+
+            return (
+              <TableRow key={category} data-testid={`row-mapping-${category}`}>
+                <TableCell className="font-medium">{CATEGORY_LABELS[category] || category}</TableCell>
+                <TableCell>
+                  {isEditing ? (
+                    <Input
+                      value={earningsRateName}
+                      onChange={(e) => setEarningsRateName(e.target.value)}
+                      placeholder="e.g., Ordinary Hours"
+                      data-testid={`input-rate-name-${category}`}
+                    />
+                  ) : mapping?.xeroEarningsRateName ? (
+                    <span>{mapping.xeroEarningsRateName}</span>
+                  ) : (
+                    <span className="text-muted-foreground text-sm">Not mapped</span>
+                  )}
+                </TableCell>
+                <TableCell>
+                  {isEditing ? (
+                    <Input
+                      value={earningsRateId}
+                      onChange={(e) => setEarningsRateId(e.target.value)}
+                      placeholder="Xero Rate ID"
+                      data-testid={`input-rate-id-${category}`}
+                    />
+                  ) : mapping?.xeroEarningsRateId ? (
+                    <Badge variant="outline" className="font-mono text-xs">{mapping.xeroEarningsRateId}</Badge>
+                  ) : (
+                    <span className="text-muted-foreground text-sm">-</span>
+                  )}
+                </TableCell>
+                <TableCell className="text-right">
+                  {isEditing ? (
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          if (!earningsRateId.trim() || !earningsRateName.trim()) {
+                            toast({ title: "Validation Error", description: "Both fields are required.", variant: "destructive" });
+                            return;
+                          }
+                          saveMappingMutation.mutate({
+                            timesheetCategory: category,
+                            xeroEarningsRateId: earningsRateId.trim(),
+                            xeroEarningsRateName: earningsRateName.trim(),
+                          });
+                        }}
+                        disabled={saveMappingMutation.isPending}
+                        data-testid={`button-save-mapping-${category}`}
+                      >
+                        Save
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => setEditingCategory(null)} data-testid={`button-cancel-mapping-${category}`}>
+                        Cancel
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setEditingCategory(category);
+                        setEarningsRateId(mapping?.xeroEarningsRateId || "");
+                        setEarningsRateName(mapping?.xeroEarningsRateName || "");
+                      }}
+                      data-testid={`button-edit-mapping-${category}`}
+                    >
+                      <Edit className="w-4 h-4 mr-1" />
+                      {mapping ? "Edit" : "Map"}
+                    </Button>
+                  )}
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
 
 export default function PrincipalDashboard() {
   const { user } = useAuth();
@@ -249,6 +405,23 @@ export default function PrincipalDashboard() {
   });
 
   // Xero mutations
+  const applyRoleTemplateMutation = useMutation({
+    mutationFn: async ({ userId, template }: { userId: string; template: string }) => {
+      return apiRequest("POST", `/api/admin/users/${userId}/apply-role-template`, { template });
+    },
+    onSuccess: () => {
+      toast({ title: "Template Applied", description: "Role and permissions have been updated." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/users"] });
+      if (selectedUser) {
+        queryClient.invalidateQueries({ queryKey: ["/api/users", selectedUser.id, "permissions"] });
+      }
+      setPermissionsDialogOpen(false);
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to apply role template.", variant: "destructive" });
+    },
+  });
+
   const linkXeroMutation = useMutation({
     mutationFn: async ({ userId, xeroEmployeeId, employmentType, payCategory }: any) => {
       return apiRequest("POST", `/api/admin/users/${userId}/xero-link`, { xeroEmployeeId, employmentType, payCategory });
@@ -304,6 +477,20 @@ export default function PrincipalDashboard() {
   const [escalateAfter, setEscalateAfter] = useState("3");
   const [remindersEnabled, setRemindersEnabled] = useState(true);
 
+  // Reminder Schedules state
+  const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
+  const [editingSchedule, setEditingSchedule] = useState<any>(null);
+  const [scheduleName, setScheduleName] = useState("");
+  const [scheduleDays, setScheduleDays] = useState<number[]>([]);
+  const [scheduleTime, setScheduleTime] = useState("17:00");
+  const [scheduleIsEscalation, setScheduleIsEscalation] = useState(false);
+  const [scheduleIsEnabled, setScheduleIsEnabled] = useState(true);
+
+  // Audit log filters
+  const [auditStartDate, setAuditStartDate] = useState("");
+  const [auditEndDate, setAuditEndDate] = useState("");
+  const [auditActionFilter, setAuditActionFilter] = useState("all");
+
   // Compliance Rules state
   const [complianceDialogOpen, setComplianceDialogOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<any>(null);
@@ -355,6 +542,121 @@ export default function PrincipalDashboard() {
       toast({ title: "Error", description: "Failed to update reminder settings.", variant: "destructive" });
     },
   });
+
+  // Reminder Schedules query
+  const { data: reminderSchedules = [], isLoading: schedulesLoading } = useQuery<any[]>({
+    queryKey: ["/api/admin/reminder-schedules"],
+  });
+
+  const resetScheduleForm = () => {
+    setEditingSchedule(null);
+    setScheduleName("");
+    setScheduleDays([]);
+    setScheduleTime("17:00");
+    setScheduleIsEscalation(false);
+    setScheduleIsEnabled(true);
+  };
+
+  const openEditSchedule = (schedule: any) => {
+    setEditingSchedule(schedule);
+    setScheduleName(schedule.name);
+    setScheduleDays(schedule.days || []);
+    setScheduleTime(schedule.time || "17:00");
+    setScheduleIsEscalation(schedule.isEscalation || false);
+    setScheduleIsEnabled(schedule.isEnabled ?? true);
+    setScheduleDialogOpen(true);
+  };
+
+  const toggleScheduleDay = (day: number) => {
+    setScheduleDays(prev =>
+      prev.includes(day) ? prev.filter(d => d !== day) : [...prev, day].sort()
+    );
+  };
+
+  const createScheduleMutation = useMutation({
+    mutationFn: async (schedule: any) => {
+      return apiRequest("POST", "/api/admin/reminder-schedules", schedule);
+    },
+    onSuccess: () => {
+      toast({ title: "Schedule Created", description: "Reminder schedule has been created." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/reminder-schedules"] });
+      setScheduleDialogOpen(false);
+      resetScheduleForm();
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to create reminder schedule.", variant: "destructive" });
+    },
+  });
+
+  const updateScheduleMutation = useMutation({
+    mutationFn: async ({ id, ...updates }: any) => {
+      return apiRequest("PATCH", `/api/admin/reminder-schedules/${id}`, updates);
+    },
+    onSuccess: () => {
+      toast({ title: "Schedule Updated", description: "Reminder schedule has been updated." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/reminder-schedules"] });
+      setScheduleDialogOpen(false);
+      resetScheduleForm();
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to update reminder schedule.", variant: "destructive" });
+    },
+  });
+
+  const deleteScheduleMutation = useMutation({
+    mutationFn: async (id: string) => {
+      return apiRequest("DELETE", `/api/admin/reminder-schedules/${id}`);
+    },
+    onSuccess: () => {
+      toast({ title: "Schedule Deleted", description: "Reminder schedule has been deleted." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/reminder-schedules"] });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to delete reminder schedule.", variant: "destructive" });
+    },
+  });
+
+  const applyTemplateMutation = useMutation({
+    mutationFn: async (template: string) => {
+      return apiRequest("POST", "/api/admin/reminder-schedules/apply-template", { template });
+    },
+    onSuccess: () => {
+      toast({ title: "Template Applied", description: "Reminder template has been applied successfully." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/reminder-schedules"] });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to apply reminder template.", variant: "destructive" });
+    },
+  });
+
+  const handleSaveSchedule = () => {
+    if (!scheduleName.trim()) {
+      toast({ title: "Validation Error", description: "Schedule name is required.", variant: "destructive" });
+      return;
+    }
+    if (scheduleDays.length === 0) {
+      toast({ title: "Validation Error", description: "At least one day must be selected.", variant: "destructive" });
+      return;
+    }
+
+    const scheduleData = {
+      name: scheduleName,
+      days: scheduleDays,
+      time: scheduleTime,
+      isEscalation: scheduleIsEscalation,
+      isEnabled: scheduleIsEnabled,
+    };
+
+    if (editingSchedule) {
+      updateScheduleMutation.mutate({ id: editingSchedule.id, ...scheduleData });
+    } else {
+      createScheduleMutation.mutate(scheduleData);
+    }
+  };
+
+  const DAY_LABELS: Record<number, string> = {
+    0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat"
+  };
 
   // Create compliance rule mutation
   const createRuleMutation = useMutation({
@@ -430,17 +732,21 @@ export default function PrincipalDashboard() {
     setEditingRule(rule);
     setNewRuleName(rule.name);
     setNewRuleType(rule.ruleType);
-    setNewRuleThreshold(String(rule.threshold));
+    const isMinutesBased = rule.ruleType === 'break_time' || rule.ruleType === 'long_shift_no_break';
+    setNewRuleThreshold(String(isMinutesBased ? Math.round(rule.threshold * 60) : rule.threshold));
     setNewRuleDescription(rule.description || "");
     setComplianceDialogOpen(true);
   };
 
   const handleSaveRule = () => {
-    const threshold = parseFloat(newRuleThreshold);
-    if (isNaN(threshold) || threshold <= 0) {
+    const rawThreshold = parseFloat(newRuleThreshold);
+    if (isNaN(rawThreshold) || rawThreshold <= 0) {
       toast({ title: "Validation Error", description: "Threshold must be a positive number.", variant: "destructive" });
       return;
     }
+
+    const isMinutesBased = newRuleType === 'break_time' || newRuleType === 'long_shift_no_break';
+    const threshold = isMinutesBased ? rawThreshold / 60 : rawThreshold;
 
     const ruleData = {
       name: newRuleName,
@@ -807,6 +1113,138 @@ export default function PrincipalDashboard() {
                 )}
               </CardContent>
             </Card>
+
+            <Card className="mt-4">
+              <CardHeader className="flex flex-row items-center justify-between gap-4">
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    <Clock className="w-5 h-5" />
+                    Reminder Schedules
+                  </CardTitle>
+                  <CardDescription>Manage individual reminder day and time schedules</CardDescription>
+                </div>
+                <Button
+                  onClick={() => {
+                    resetScheduleForm();
+                    setScheduleDialogOpen(true);
+                  }}
+                  data-testid="button-add-schedule"
+                >
+                  <Plus className="w-4 h-4 mr-2" />
+                  Add Schedule
+                </Button>
+              </CardHeader>
+              <CardContent className="space-y-6">
+                <div className="space-y-3">
+                  <Label className="text-sm font-medium">Quick Templates</Label>
+                  <p className="text-xs text-muted-foreground">Apply a preset schedule template. This will replace existing schedules.</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => applyTemplateMutation.mutate("standard")}
+                      disabled={applyTemplateMutation.isPending}
+                      data-testid="button-template-standard"
+                    >
+                      <RefreshCw className="w-4 h-4 mr-2" />
+                      Standard
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => applyTemplateMutation.mutate("strict")}
+                      disabled={applyTemplateMutation.isPending}
+                      data-testid="button-template-strict"
+                    >
+                      <RefreshCw className="w-4 h-4 mr-2" />
+                      Strict
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => applyTemplateMutation.mutate("payroll")}
+                      disabled={applyTemplateMutation.isPending}
+                      data-testid="button-template-payroll"
+                    >
+                      <RefreshCw className="w-4 h-4 mr-2" />
+                      Payroll
+                    </Button>
+                  </div>
+                  <div className="text-xs text-muted-foreground space-y-1">
+                    <p><strong>Standard:</strong> Friday 5pm reminder + Monday 9am escalation</p>
+                    <p><strong>Strict:</strong> Daily 6pm reminder (Mon-Fri) + Friday 6pm escalation</p>
+                    <p><strong>Payroll:</strong> Thursday 5pm reminder + Friday 9am escalation</p>
+                  </div>
+                </div>
+
+                {schedulesLoading ? (
+                  <p className="text-center py-8 text-muted-foreground">Loading schedules...</p>
+                ) : reminderSchedules.length === 0 ? (
+                  <p className="text-center py-8 text-muted-foreground">No reminder schedules configured. Add one or apply a template above.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Name</TableHead>
+                          <TableHead>Days</TableHead>
+                          <TableHead>Time</TableHead>
+                          <TableHead>Type</TableHead>
+                          <TableHead>Enabled</TableHead>
+                          <TableHead className="text-right">Actions</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {reminderSchedules.map((schedule: any) => (
+                          <TableRow key={schedule.id} data-testid={`row-schedule-${schedule.id}`}>
+                            <TableCell className="font-medium" data-testid={`text-schedule-name-${schedule.id}`}>
+                              {schedule.name}
+                            </TableCell>
+                            <TableCell data-testid={`text-schedule-days-${schedule.id}`}>
+                              {(schedule.days || []).map((d: number) => DAY_LABELS[d] || d).join(", ")}
+                            </TableCell>
+                            <TableCell data-testid={`text-schedule-time-${schedule.id}`}>
+                              {schedule.time}
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant={schedule.isEscalation ? "destructive" : "secondary"} data-testid={`badge-schedule-type-${schedule.id}`}>
+                                {schedule.isEscalation ? "Escalation" : "Reminder"}
+                              </Badge>
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant={schedule.isEnabled ? "outline" : "secondary"} data-testid={`badge-schedule-enabled-${schedule.id}`}>
+                                {schedule.isEnabled ? "Enabled" : "Disabled"}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <div className="flex items-center justify-end gap-2">
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  onClick={() => openEditSchedule(schedule)}
+                                  data-testid={`button-edit-schedule-${schedule.id}`}
+                                >
+                                  <Edit className="w-4 h-4" />
+                                </Button>
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  onClick={() => deleteScheduleMutation.mutate(schedule.id)}
+                                  disabled={deleteScheduleMutation.isPending}
+                                  data-testid={`button-delete-schedule-${schedule.id}`}
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
           </TabsContent>
 
           <TabsContent value="compliance" className="mt-4">
@@ -864,7 +1302,11 @@ export default function PrincipalDashboard() {
                               {rule.ruleType.replace(/_/g, ' ')}
                             </Badge>
                           </TableCell>
-                          <TableCell>{rule.threshold} hours</TableCell>
+                          <TableCell>
+                            {rule.ruleType === 'break_time' || rule.ruleType === 'long_shift_no_break' 
+                              ? `${Math.round(rule.threshold * 60)} minutes` 
+                              : `${rule.threshold} hours`}
+                          </TableCell>
                           <TableCell>
                             <Badge variant={rule.isActive ? "default" : "secondary"}>
                               {rule.isActive ? "Active" : "Inactive"}
@@ -1180,6 +1622,19 @@ export default function PrincipalDashboard() {
                   )}
                 </CardContent>
               </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <DollarSign className="w-5 h-5" />
+                    Pay Item Mappings
+                  </CardTitle>
+                  <CardDescription>Map timesheet categories to Xero earnings rates for payroll export</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <PayItemMappingsSection />
+                </CardContent>
+              </Card>
             </div>
           </TabsContent>
 
@@ -1320,12 +1775,57 @@ export default function PrincipalDashboard() {
 
           <TabsContent value="audit" className="mt-4">
             <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <History className="w-5 h-5" />
-                  Audit Log
-                </CardTitle>
-                <CardDescription>Complete history of system actions and changes</CardDescription>
+              <CardHeader className="flex flex-row items-center justify-between gap-4">
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    <History className="w-5 h-5" />
+                    Audit Log
+                  </CardTitle>
+                  <CardDescription>Complete history of system actions and changes</CardDescription>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Input
+                    type="date"
+                    value={auditStartDate}
+                    onChange={(e) => setAuditStartDate(e.target.value)}
+                    className="w-36"
+                    data-testid="input-audit-start-date"
+                  />
+                  <span className="text-sm text-muted-foreground">to</span>
+                  <Input
+                    type="date"
+                    value={auditEndDate}
+                    onChange={(e) => setAuditEndDate(e.target.value)}
+                    className="w-36"
+                    data-testid="input-audit-end-date"
+                  />
+                  <Select value={auditActionFilter} onValueChange={setAuditActionFilter}>
+                    <SelectTrigger className="w-40" data-testid="select-audit-action-filter">
+                      <SelectValue placeholder="All Actions" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Actions</SelectItem>
+                      {Object.entries(ACTION_LABELS).map(([key, label]) => (
+                        <SelectItem key={key} value={key}>{label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const params = new URLSearchParams();
+                      if (auditStartDate) params.set('startDate', auditStartDate);
+                      if (auditEndDate) params.set('endDate', auditEndDate);
+                      if (auditActionFilter && auditActionFilter !== 'all') params.set('action', auditActionFilter);
+                      window.open(`/api/admin/audit-logs/export?${params.toString()}`, '_blank');
+                    }}
+                    data-testid="button-download-audit-csv"
+                  >
+                    <Download className="w-4 h-4 mr-1" />
+                    Download CSV
+                  </Button>
+                </div>
               </CardHeader>
               <CardContent>
                 {logsLoading ? (
@@ -1425,6 +1925,34 @@ export default function PrincipalDashboard() {
               Assign or revoke permissions for {selectedUser?.firstName} {selectedUser?.lastName}
             </DialogDescription>
           </DialogHeader>
+          <div className="mb-3">
+            <h4 className="text-sm font-medium mb-2">Quick Apply Template</h4>
+            <div className="flex flex-wrap gap-2">
+              {[
+                { key: 'employee', label: 'Employee' },
+                { key: 'senior_employee', label: 'Senior Employee' },
+                { key: 'supervisor', label: 'Supervisor' },
+                { key: 'admin', label: 'Administrator' },
+                { key: 'full_admin', label: 'Full Admin' },
+              ].map(t => (
+                <Button
+                  key={t.key}
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    if (selectedUser) {
+                      applyRoleTemplateMutation.mutate({ userId: selectedUser.id, template: t.key });
+                    }
+                  }}
+                  disabled={applyRoleTemplateMutation.isPending}
+                  data-testid={`button-template-${t.key}`}
+                >
+                  {t.label}
+                </Button>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">Applies a predefined set of role and permissions</p>
+          </div>
           <ScrollArea className="h-[400px] pr-4">
             <div className="space-y-4">
               <div>
@@ -1674,16 +2202,25 @@ export default function PrincipalDashboard() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="rule-threshold">Threshold (hours) *</Label>
+              <Label htmlFor="rule-threshold">
+                Threshold ({newRuleType === 'break_time' || newRuleType === 'long_shift_no_break' ? 'minutes' : 'hours'}) *
+              </Label>
               <Input
                 id="rule-threshold"
                 type="number"
-                step="0.5"
-                placeholder="e.g., 10"
+                step={newRuleType === 'break_time' || newRuleType === 'long_shift_no_break' ? '1' : '0.5'}
+                placeholder={newRuleType === 'break_time' || newRuleType === 'long_shift_no_break' ? 'e.g., 30' : 'e.g., 10'}
                 value={newRuleThreshold}
                 onChange={(e) => setNewRuleThreshold(e.target.value)}
                 data-testid="input-rule-threshold"
               />
+              <p className="text-xs text-muted-foreground">
+                {newRuleType === 'break_time' ? 'Minimum break duration required' :
+                 newRuleType === 'long_shift_no_break' ? 'Max shift length without a break' :
+                 newRuleType === 'overtime_daily' ? 'Hours per day before overtime applies' :
+                 newRuleType === 'overtime_weekly' ? 'Hours per week before overtime applies' :
+                 newRuleType === 'shift_length' ? 'Maximum allowed shift length in hours' : ''}
+              </p>
             </div>
             <div className="space-y-2">
               <Label htmlFor="rule-description">Description (optional)</Label>
@@ -1756,6 +2293,91 @@ export default function PrincipalDashboard() {
               data-testid="button-create-declaration"
             >
               Create Version
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={scheduleDialogOpen} onOpenChange={setScheduleDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {editingSchedule ? 'Edit Reminder Schedule' : 'Add Reminder Schedule'}
+            </DialogTitle>
+            <DialogDescription>
+              Configure day and time for this reminder schedule
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="schedule-name">Name *</Label>
+              <Input
+                id="schedule-name"
+                type="text"
+                placeholder="e.g., Friday Reminder"
+                value={scheduleName}
+                onChange={(e) => setScheduleName(e.target.value)}
+                data-testid="input-schedule-name"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Days *</Label>
+              <div className="flex flex-wrap gap-3">
+                {[1, 2, 3, 4, 5, 6, 0].map((day) => (
+                  <div key={day} className="flex items-center gap-1.5">
+                    <Checkbox
+                      id={`schedule-day-${day}`}
+                      checked={scheduleDays.includes(day)}
+                      onCheckedChange={() => toggleScheduleDay(day)}
+                      data-testid={`checkbox-schedule-day-${day}`}
+                    />
+                    <Label htmlFor={`schedule-day-${day}`} className="text-sm">{DAY_LABELS[day]}</Label>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="schedule-time">Time *</Label>
+              <Input
+                id="schedule-time"
+                type="time"
+                value={scheduleTime}
+                onChange={(e) => setScheduleTime(e.target.value)}
+                data-testid="input-schedule-time"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="schedule-is-escalation"
+                checked={scheduleIsEscalation}
+                onCheckedChange={(checked) => setScheduleIsEscalation(checked as boolean)}
+                data-testid="checkbox-schedule-is-escalation"
+              />
+              <Label htmlFor="schedule-is-escalation">Is Escalation</Label>
+            </div>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="schedule-is-enabled"
+                checked={scheduleIsEnabled}
+                onCheckedChange={(checked) => setScheduleIsEnabled(checked as boolean)}
+                data-testid="checkbox-schedule-is-enabled"
+              />
+              <Label htmlFor="schedule-is-enabled">Enabled</Label>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => {
+              setScheduleDialogOpen(false);
+              resetScheduleForm();
+            }}>
+              Cancel
+            </Button>
+            <Button
+              onClick={handleSaveSchedule}
+              disabled={!scheduleName.trim() || scheduleDays.length === 0 || createScheduleMutation.isPending || updateScheduleMutation.isPending}
+              data-testid="button-save-schedule"
+            >
+              {editingSchedule ? 'Update Schedule' : 'Create Schedule'}
             </Button>
           </DialogFooter>
         </DialogContent>

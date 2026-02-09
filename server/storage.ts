@@ -12,6 +12,10 @@ import {
   complianceRules,
   complianceViolations,
   reminderLogs,
+  jobs,
+  distanceCache,
+  reminderSchedules,
+  roleTemplates,
   type User,
   type UpsertUser,
   type Timesheet,
@@ -38,11 +42,47 @@ import {
   type InsertComplianceViolation,
   type ReminderLog,
   type InsertReminderLog,
+  type Job,
+  type InsertJob,
+  type DistanceCache,
+  type InsertDistanceCache,
+  type ReminderSchedule,
+  type InsertReminderSchedule,
+  type RoleTemplate,
+  type InsertRoleTemplate,
   USER_ROLES,
   PERMISSION_KEYS,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, and, desc, inArray, sql } from "drizzle-orm";
+import { eq, and, desc, inArray, sql, ilike } from "drizzle-orm";
+
+export function normalizeAddress(address: string): string {
+  let normalized = address.toLowerCase().trim().replace(/\s+/g, ' ');
+  const abbreviations: Record<string, string> = {
+    ' st ': ' street ', ' st$': ' street',
+    ' rd ': ' road ', ' rd$': ' road',
+    ' dr ': ' drive ', ' dr$': ' drive',
+    ' ave ': ' avenue ', ' ave$': ' avenue',
+    ' blvd ': ' boulevard ', ' blvd$': ' boulevard',
+    ' ln ': ' lane ', ' ln$': ' lane',
+    ' ct ': ' court ', ' ct$': ' court',
+    ' pl ': ' place ', ' pl$': ' place',
+    ' cres ': ' crescent ', ' cres$': ' crescent',
+    ' tce ': ' terrace ', ' tce$': ' terrace',
+    ' pde ': ' parade ', ' pde$': ' parade',
+    ' hwy ': ' highway ', ' hwy$': ' highway',
+    ' cct ': ' circuit ', ' cct$': ' circuit',
+  };
+  for (const [abbr, full] of Object.entries(abbreviations)) {
+    if (abbr.endsWith('$')) {
+      const pattern = new RegExp(abbr.replace('$', '') + '$');
+      normalized = normalized.replace(pattern, full);
+    } else {
+      normalized = normalized.replace(new RegExp(abbr, 'g'), full);
+    }
+  }
+  return normalized;
+}
 
 export interface IStorage {
   // User operations - Required for Replit Auth
@@ -72,6 +112,32 @@ export interface IStorage {
   // Settings operations
   getSetting(key: string): Promise<Settings | undefined>;
   setSetting(key: string, value: string): Promise<Settings>;
+
+  // Jobs operations
+  getAllJobs(options?: { activeOnly?: boolean }): Promise<Job[]>;
+  getJobById(id: string): Promise<Job | undefined>;
+  getJobByJobNo(jobNo: string): Promise<Job | undefined>;
+  searchJobsByAddress(address: string): Promise<Job[]>;
+  createJob(data: InsertJob): Promise<Job>;
+  updateJob(id: string, data: Partial<InsertJob>): Promise<Job>;
+
+  // Distance Cache operations
+  getCachedDistance(fromAddress: string, toAddress: string): Promise<DistanceCache | undefined>;
+  cacheDistance(data: InsertDistanceCache): Promise<DistanceCache>;
+
+  // Reminder Schedules operations
+  getReminderSchedules(): Promise<ReminderSchedule[]>;
+  createReminderSchedule(data: InsertReminderSchedule): Promise<ReminderSchedule>;
+  updateReminderSchedule(id: string, data: Partial<InsertReminderSchedule>): Promise<ReminderSchedule>;
+  deleteReminderSchedule(id: string): Promise<void>;
+
+  // Role Templates operations
+  getRoleTemplates(): Promise<RoleTemplate[]>;
+  getRoleTemplateById(id: string): Promise<RoleTemplate | undefined>;
+  createRoleTemplate(data: InsertRoleTemplate): Promise<RoleTemplate>;
+  updateRoleTemplate(id: string, data: Partial<InsertRoleTemplate>): Promise<RoleTemplate>;
+  deleteRoleTemplate(id: string): Promise<void>;
+  applyRoleTemplate(userId: string, templateId: string, grantedBy: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -708,6 +774,127 @@ export class DatabaseStorage implements IStorage {
     }
     
     return await query.orderBy(desc(reminderLogs.sentAt)).limit(options?.limit || 100);
+  }
+
+  // Jobs operations
+  async getAllJobs(options?: { activeOnly?: boolean }): Promise<Job[]> {
+    if (options?.activeOnly) {
+      return await db.select().from(jobs).where(eq(jobs.isActive, true)).orderBy(jobs.jobNo);
+    }
+    return await db.select().from(jobs).orderBy(jobs.jobNo);
+  }
+
+  async getJobById(id: string): Promise<Job | undefined> {
+    const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
+    return job;
+  }
+
+  async getJobByJobNo(jobNo: string): Promise<Job | undefined> {
+    const [job] = await db.select().from(jobs).where(eq(jobs.jobNo, jobNo));
+    return job;
+  }
+
+  async searchJobsByAddress(address: string): Promise<Job[]> {
+    const searchTerm = `%${normalizeAddress(address)}%`;
+    return await db.select().from(jobs).where(ilike(jobs.normalizedAddress, searchTerm));
+  }
+
+  async createJob(data: InsertJob): Promise<Job> {
+    const [job] = await db.insert(jobs).values(data).returning();
+    return job;
+  }
+
+  async updateJob(id: string, data: Partial<InsertJob>): Promise<Job> {
+    const [job] = await db
+      .update(jobs)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(jobs.id, id))
+      .returning();
+    return job;
+  }
+
+  // Distance Cache operations
+  async getCachedDistance(fromAddress: string, toAddress: string): Promise<DistanceCache | undefined> {
+    const normalizedFrom = normalizeAddress(fromAddress);
+    const normalizedTo = normalizeAddress(toAddress);
+    const [cached] = await db
+      .select()
+      .from(distanceCache)
+      .where(and(
+        sql`LOWER(${distanceCache.normalizedFrom}) = ${normalizedFrom}`,
+        sql`LOWER(${distanceCache.normalizedTo}) = ${normalizedTo}`
+      ));
+    return cached;
+  }
+
+  async cacheDistance(data: InsertDistanceCache): Promise<DistanceCache> {
+    const [cached] = await db.insert(distanceCache).values(data).returning();
+    return cached;
+  }
+
+  // Reminder Schedules operations
+  async getReminderSchedules(): Promise<ReminderSchedule[]> {
+    return await db.select().from(reminderSchedules).orderBy(reminderSchedules.name);
+  }
+
+  async createReminderSchedule(data: InsertReminderSchedule): Promise<ReminderSchedule> {
+    const [schedule] = await db.insert(reminderSchedules).values(data).returning();
+    return schedule;
+  }
+
+  async updateReminderSchedule(id: string, data: Partial<InsertReminderSchedule>): Promise<ReminderSchedule> {
+    const [schedule] = await db
+      .update(reminderSchedules)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(reminderSchedules.id, id))
+      .returning();
+    return schedule;
+  }
+
+  async deleteReminderSchedule(id: string): Promise<void> {
+    await db.delete(reminderSchedules).where(eq(reminderSchedules.id, id));
+  }
+
+  // Role Templates operations
+  async getRoleTemplates(): Promise<RoleTemplate[]> {
+    return await db.select().from(roleTemplates).orderBy(roleTemplates.name);
+  }
+
+  async getRoleTemplateById(id: string): Promise<RoleTemplate | undefined> {
+    const [template] = await db.select().from(roleTemplates).where(eq(roleTemplates.id, id));
+    return template;
+  }
+
+  async createRoleTemplate(data: InsertRoleTemplate): Promise<RoleTemplate> {
+    const [template] = await db.insert(roleTemplates).values(data).returning();
+    return template;
+  }
+
+  async updateRoleTemplate(id: string, data: Partial<InsertRoleTemplate>): Promise<RoleTemplate> {
+    const [template] = await db
+      .update(roleTemplates)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(roleTemplates.id, id))
+      .returning();
+    return template;
+  }
+
+  async deleteRoleTemplate(id: string): Promise<void> {
+    await db.delete(roleTemplates).where(eq(roleTemplates.id, id));
+  }
+
+  async applyRoleTemplate(userId: string, templateId: string, grantedBy: string): Promise<void> {
+    const template = await this.getRoleTemplateById(templateId);
+    if (!template) {
+      throw new Error('Role template not found');
+    }
+
+    await db.delete(permissions).where(eq(permissions.userId, userId));
+
+    const templatePermissions = template.permissions as string[];
+    for (const permission of templatePermissions) {
+      await this.grantPermission(userId, permission, grantedBy);
+    }
   }
 }
 

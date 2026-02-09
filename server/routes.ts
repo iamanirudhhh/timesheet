@@ -1,6 +1,6 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
-import { storage } from "./storage";
+import { storage, normalizeAddress } from "./storage";
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import { z } from "zod";
 import { 
@@ -9,7 +9,8 @@ import {
   USER_ROLES, 
   PERMISSION_KEYS, 
   AUDIT_ACTIONS,
-  TIMESHEET_STATUS 
+  TIMESHEET_STATUS,
+  REMINDER_AUDIT_ACTIONS,
 } from "@shared/schema";
 import { registerObjectStorageRoutes } from "./replit_integrations/object_storage";
 import { reminderScheduler } from "./reminderScheduler";
@@ -489,13 +490,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Distance calculation endpoint using Google Maps Distance Matrix API
+  // Distance calculation endpoint using Google Maps Distance Matrix API (with caching)
   app.post('/api/calculate-distance', isAuthenticated, async (req: any, res) => {
     try {
       const { origin, destination } = req.body;
       
       if (!origin || !destination) {
         return res.status(400).json({ message: "Origin and destination are required" });
+      }
+
+      // Check cache first
+      const cached = await storage.getCachedDistance(origin, destination);
+      if (cached) {
+        const km = parseFloat(cached.distanceKm?.toString() || '0');
+        return res.json({
+          kilometers: km,
+          distance: `${km} km`,
+          duration: cached.durationMinutes ? `${cached.durationMinutes} mins` : undefined,
+          cached: true
+        });
       }
 
       const apiKey = process.env.GOOGLE_MAPS_API_KEY;
@@ -534,12 +547,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Distance is returned in meters, convert to kilometers
       const distanceInMeters = element.distance.value;
-      const kilometers = Math.round((distanceInMeters / 1000) * 10) / 10; // Round to 1 decimal
+      const kilometers = Math.round(distanceInMeters / 1000); // Round to whole number
+      const durationMinutes = element.duration?.value ? Math.round(element.duration.value / 60) : undefined;
+
+      // Save to cache
+      try {
+        await storage.cacheDistance({
+          fromAddress: origin,
+          toAddress: destination,
+          normalizedFrom: normalizeAddress(origin),
+          normalizedTo: normalizeAddress(destination),
+          distanceKm: kilometers.toString(),
+          durationMinutes: durationMinutes,
+        });
+      } catch (cacheErr) {
+        console.error("Failed to cache distance:", cacheErr);
+      }
 
       res.json({ 
         kilometers,
         distance: element.distance.text,
-        duration: element.duration.text
+        duration: element.duration.text,
+        cached: false
       });
     } catch (error) {
       console.error("Error calculating distance:", error);
@@ -712,6 +741,112 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error revoking permission:", error);
       res.status(500).json({ message: "Failed to revoke permission" });
+    }
+  });
+
+  // Apply role template to a user (principal admin only)
+  app.post('/api/admin/users/:id/apply-role-template', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const { template } = req.body;
+      const targetUserId = req.params.id;
+      const actorId = req.user.claims.sub;
+
+      const ROLE_TEMPLATES: Record<string, { role: number; permissions: string[] }> = {
+        employee: {
+          role: 0,
+          permissions: ['submit_timesheets', 'edit_own_timesheets'],
+        },
+        senior_employee: {
+          role: 0,
+          permissions: ['submit_timesheets', 'edit_own_timesheets', 'view_team_timesheets'],
+        },
+        supervisor: {
+          role: 1,
+          permissions: ['submit_timesheets', 'edit_own_timesheets', 'approve_timesheets', 'edit_submitted_timesheets', 'view_team_timesheets'],
+        },
+        admin: {
+          role: 1,
+          permissions: ['submit_timesheets', 'edit_own_timesheets', 'approve_timesheets', 'edit_submitted_timesheets', 'edit_approved_timesheets', 'create_users', 'disable_users', 'set_employment_dates', 'view_team_timesheets'],
+        },
+        full_admin: {
+          role: 1,
+          permissions: Object.values(PERMISSION_KEYS),
+        },
+      };
+
+      const roleTemplate = ROLE_TEMPLATES[template];
+      if (!roleTemplate) {
+        return res.status(400).json({ message: "Invalid template. Valid templates: " + Object.keys(ROLE_TEMPLATES).join(', ') });
+      }
+
+      // Update user role
+      await storage.updateUserRole(targetUserId, roleTemplate.role);
+
+      // Clear existing permissions
+      const existingPerms = await storage.getUserPermissions(targetUserId);
+      for (const perm of existingPerms) {
+        await storage.revokePermission(targetUserId, perm.permission);
+      }
+
+      // Grant template permissions
+      for (const permission of roleTemplate.permissions) {
+        await storage.grantPermission(targetUserId, permission, actorId);
+      }
+
+      await storage.createAuditLog({
+        userId: actorId,
+        targetUserId,
+        action: AUDIT_ACTIONS.USER_ROLE_CHANGED,
+        details: { template, role: roleTemplate.role, permissions: roleTemplate.permissions },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json({ message: `Template '${template}' applied successfully`, role: roleTemplate.role, permissions: roleTemplate.permissions });
+    } catch (error) {
+      console.error("Error applying role template:", error);
+      res.status(500).json({ message: "Failed to apply role template" });
+    }
+  });
+
+  // Bulk approve timesheets (admin only)
+  app.post('/api/admin/timesheets/bulk-approve', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const { timesheetIds } = req.body;
+      const actorId = req.user.claims.sub;
+
+      if (!Array.isArray(timesheetIds) || timesheetIds.length === 0) {
+        return res.status(400).json({ message: "timesheetIds array is required" });
+      }
+
+      const results = [];
+      for (const id of timesheetIds) {
+        try {
+          const ts = await storage.getTimesheet(id);
+          if (!ts || ts.status !== 'submitted') {
+            results.push({ id, status: 'skipped', reason: 'Not in submitted status' });
+            continue;
+          }
+          await storage.approveTimesheet(id, actorId);
+          await storage.createAuditLog({
+            userId: actorId,
+            timesheetId: id,
+            targetUserId: ts.userId,
+            action: AUDIT_ACTIONS.TIMESHEET_APPROVED,
+            details: { bulkAction: true },
+            ipAddress: getClientIp(req),
+            userAgent: req.headers['user-agent'],
+          });
+          results.push({ id, status: 'approved' });
+        } catch (err: any) {
+          results.push({ id, status: 'error', reason: err.message });
+        }
+      }
+
+      res.json({ results, approved: results.filter(r => r.status === 'approved').length, total: timesheetIds.length });
+    } catch (error) {
+      console.error("Error bulk approving:", error);
+      res.status(500).json({ message: "Failed to bulk approve timesheets" });
     }
   });
 
@@ -2331,6 +2466,406 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Failed to get reminder logs:", error);
       res.status(500).json({ message: "Failed to get reminder logs" });
+    }
+  });
+
+  // ============= JOBS ROUTES =============
+
+  app.get('/api/admin/jobs', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const activeOnly = req.query.activeOnly === 'true';
+      const jobsList = await storage.getAllJobs({ activeOnly });
+      res.json(jobsList);
+    } catch (error) {
+      console.error("Error fetching jobs:", error);
+      res.status(500).json({ message: "Failed to fetch jobs" });
+    }
+  });
+
+  app.post('/api/admin/jobs', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { address, ...rest } = req.body;
+      if (!address) {
+        return res.status(400).json({ message: "Address is required" });
+      }
+      const job = await storage.createJob({
+        ...rest,
+        address,
+        normalizedAddress: normalizeAddress(address),
+        createdBy: userId,
+      });
+      await storage.createAuditLog({
+        userId,
+        action: REMINDER_AUDIT_ACTIONS.JOB_CREATED,
+        details: { jobNo: job.jobNo, address: job.address },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+      res.json(job);
+    } catch (error) {
+      console.error("Error creating job:", error);
+      res.status(500).json({ message: "Failed to create job" });
+    }
+  });
+
+  app.patch('/api/admin/jobs/:id', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { address, ...rest } = req.body;
+      const updateData: any = { ...rest };
+      if (address) {
+        updateData.address = address;
+        updateData.normalizedAddress = normalizeAddress(address);
+      }
+      const job = await storage.updateJob(req.params.id, updateData);
+      await storage.createAuditLog({
+        userId,
+        action: REMINDER_AUDIT_ACTIONS.JOB_UPDATED,
+        details: { jobId: req.params.id },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+      res.json(job);
+    } catch (error) {
+      console.error("Error updating job:", error);
+      res.status(500).json({ message: "Failed to update job" });
+    }
+  });
+
+  app.get('/api/jobs/lookup', isAuthenticated, async (req: any, res) => {
+    try {
+      const address = req.query.address as string;
+      if (!address) {
+        return res.status(400).json({ message: "Address query parameter is required" });
+      }
+      const jobsList = await storage.searchJobsByAddress(address);
+      res.json(jobsList);
+    } catch (error) {
+      console.error("Error looking up jobs:", error);
+      res.status(500).json({ message: "Failed to lookup jobs" });
+    }
+  });
+
+  app.get('/api/jobs/search', isAuthenticated, async (req: any, res) => {
+    try {
+      const query = (req.query.q as string || '').toLowerCase();
+      if (!query) {
+        return res.status(400).json({ message: "Search query parameter 'q' is required" });
+      }
+      const allJobs = await storage.getAllJobs({ activeOnly: true });
+      const filtered = allJobs.filter(job =>
+        job.jobNo.toLowerCase().includes(query) ||
+        job.address.toLowerCase().includes(query) ||
+        (job.clientName && job.clientName.toLowerCase().includes(query))
+      );
+      res.json(filtered);
+    } catch (error) {
+      console.error("Error searching jobs:", error);
+      res.status(500).json({ message: "Failed to search jobs" });
+    }
+  });
+
+  // ============= DISTANCE CACHE ROUTES =============
+
+  app.get('/api/distance-cache', isAuthenticated, async (req: any, res) => {
+    try {
+      const from = req.query.from as string;
+      const to = req.query.to as string;
+      if (!from || !to) {
+        return res.status(400).json({ message: "Both 'from' and 'to' query parameters are required" });
+      }
+      const cached = await storage.getCachedDistance(from, to);
+      if (!cached) {
+        return res.status(404).json({ message: "No cached distance found" });
+      }
+      res.json(cached);
+    } catch (error) {
+      console.error("Error checking distance cache:", error);
+      res.status(500).json({ message: "Failed to check distance cache" });
+    }
+  });
+
+  // ============= REMINDER SCHEDULES ROUTES =============
+
+  app.get('/api/admin/reminder-schedules', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const schedules = await storage.getReminderSchedules();
+      res.json(schedules);
+    } catch (error) {
+      console.error("Error fetching reminder schedules:", error);
+      res.status(500).json({ message: "Failed to fetch reminder schedules" });
+    }
+  });
+
+  app.post('/api/admin/reminder-schedules', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const schedule = await storage.createReminderSchedule({
+        ...req.body,
+        createdBy: userId,
+      });
+      await storage.createAuditLog({
+        userId,
+        action: REMINDER_AUDIT_ACTIONS.REMINDER_SETTINGS_UPDATED,
+        details: { scheduleId: schedule.id, name: schedule.name },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+      res.json(schedule);
+    } catch (error) {
+      console.error("Error creating reminder schedule:", error);
+      res.status(500).json({ message: "Failed to create reminder schedule" });
+    }
+  });
+
+  app.patch('/api/admin/reminder-schedules/:id', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const schedule = await storage.updateReminderSchedule(req.params.id, req.body);
+      await storage.createAuditLog({
+        userId,
+        action: REMINDER_AUDIT_ACTIONS.REMINDER_SETTINGS_UPDATED,
+        details: { scheduleId: schedule.id },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+      res.json(schedule);
+    } catch (error) {
+      console.error("Error updating reminder schedule:", error);
+      res.status(500).json({ message: "Failed to update reminder schedule" });
+    }
+  });
+
+  app.delete('/api/admin/reminder-schedules/:id', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      await storage.deleteReminderSchedule(req.params.id);
+      await storage.createAuditLog({
+        userId,
+        action: REMINDER_AUDIT_ACTIONS.REMINDER_SETTINGS_UPDATED,
+        details: { scheduleId: req.params.id, action: 'deleted' },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error deleting reminder schedule:", error);
+      res.status(500).json({ message: "Failed to delete reminder schedule" });
+    }
+  });
+
+  app.post('/api/admin/reminder-schedules/apply-template', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { template } = req.body;
+      if (!template || !['standard', 'strict', 'payroll'].includes(template)) {
+        return res.status(400).json({ message: "Template must be 'standard', 'strict', or 'payroll'" });
+      }
+
+      const templateConfigs: Record<string, Array<{ name: string; days: number[]; time: string; isEscalation: boolean }>> = {
+        standard: [
+          { name: 'Standard Friday Reminder', days: [5], time: '17:00', isEscalation: false },
+          { name: 'Standard Monday Escalation', days: [1], time: '09:00', isEscalation: true },
+        ],
+        strict: [
+          { name: 'Strict Daily Reminder', days: [1, 2, 3, 4, 5], time: '18:00', isEscalation: false },
+          { name: 'Strict Friday Escalation', days: [5], time: '18:00', isEscalation: true },
+        ],
+        payroll: [
+          { name: 'Payroll Thursday Reminder', days: [4], time: '17:00', isEscalation: false },
+          { name: 'Payroll Friday Escalation', days: [5], time: '09:00', isEscalation: true },
+        ],
+      };
+
+      const configs = templateConfigs[template];
+      const created = [];
+      for (const config of configs) {
+        const schedule = await storage.createReminderSchedule({
+          name: config.name,
+          days: config.days,
+          time: config.time,
+          isEscalation: config.isEscalation,
+          templateType: template,
+          createdBy: userId,
+          isEnabled: true,
+          timezone: 'Australia/Sydney',
+          targetGroup: 'all',
+        });
+        created.push(schedule);
+      }
+
+      await storage.createAuditLog({
+        userId,
+        action: REMINDER_AUDIT_ACTIONS.REMINDER_SETTINGS_UPDATED,
+        details: { template, schedulesCreated: created.length },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json(created);
+    } catch (error) {
+      console.error("Error applying reminder template:", error);
+      res.status(500).json({ message: "Failed to apply reminder template" });
+    }
+  });
+
+  // ============= ROLE TEMPLATES ROUTES =============
+
+  app.get('/api/admin/role-templates', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const templates = await storage.getRoleTemplates();
+      res.json(templates);
+    } catch (error) {
+      console.error("Error fetching role templates:", error);
+      res.status(500).json({ message: "Failed to fetch role templates" });
+    }
+  });
+
+  app.post('/api/admin/role-templates', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const template = await storage.createRoleTemplate({
+        ...req.body,
+        createdBy: userId,
+      });
+      res.json(template);
+    } catch (error) {
+      console.error("Error creating role template:", error);
+      res.status(500).json({ message: "Failed to create role template" });
+    }
+  });
+
+  app.patch('/api/admin/role-templates/:id', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const template = await storage.updateRoleTemplate(req.params.id, req.body);
+      res.json(template);
+    } catch (error) {
+      console.error("Error updating role template:", error);
+      res.status(500).json({ message: "Failed to update role template" });
+    }
+  });
+
+  app.delete('/api/admin/role-templates/:id', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      await storage.deleteRoleTemplate(req.params.id);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error deleting role template:", error);
+      res.status(500).json({ message: "Failed to delete role template" });
+    }
+  });
+
+  app.post('/api/admin/role-templates/:id/apply/:userId', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {
+    try {
+      const actorId = req.user.claims.sub;
+      const { id: templateId, userId: targetUserId } = req.params;
+
+      const template = await storage.getRoleTemplateById(templateId);
+      if (!template) {
+        return res.status(404).json({ message: "Role template not found" });
+      }
+
+      const targetUser = await storage.getUser(targetUserId);
+      if (!targetUser) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      await storage.applyRoleTemplate(targetUserId, templateId, actorId);
+
+      await storage.createAuditLog({
+        userId: actorId,
+        targetUserId,
+        action: REMINDER_AUDIT_ACTIONS.ROLE_TEMPLATE_APPLIED,
+        details: { templateId, templateName: template.name, permissions: template.permissions },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json({ success: true, message: `Template '${template.name}' applied to user` });
+    } catch (error) {
+      console.error("Error applying role template:", error);
+      res.status(500).json({ message: "Failed to apply role template" });
+    }
+  });
+
+  // ============= BULK ACTIONS ROUTES =============
+
+  app.post('/api/admin/timesheets/bulk-reject', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { timesheetIds, reason } = req.body;
+
+      if (!Array.isArray(timesheetIds) || timesheetIds.length === 0) {
+        return res.status(400).json({ message: "timesheetIds array is required" });
+      }
+      if (!reason) {
+        return res.status(400).json({ message: "Rejection reason is required" });
+      }
+
+      const results = [];
+      for (const tsId of timesheetIds) {
+        const timesheet = await storage.getTimesheetById(tsId);
+        if (timesheet && timesheet.status === TIMESHEET_STATUS.SUBMITTED) {
+          const updated = await storage.updateTimesheet(tsId, {
+            status: TIMESHEET_STATUS.REJECTED,
+            rejectedBy: userId,
+            rejectedAt: new Date(),
+            rejectionReason: reason,
+          });
+          results.push(updated);
+        }
+      }
+
+      await storage.createAuditLog({
+        userId,
+        action: REMINDER_AUDIT_ACTIONS.BULK_REJECT,
+        details: { timesheetIds, rejectedCount: results.length, reason },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json({ rejected: results.length, timesheets: results });
+    } catch (error) {
+      console.error("Error bulk rejecting timesheets:", error);
+      res.status(500).json({ message: "Failed to bulk reject timesheets" });
+    }
+  });
+
+  app.post('/api/admin/timesheets/bulk-lock', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { timesheetIds } = req.body;
+
+      if (!Array.isArray(timesheetIds) || timesheetIds.length === 0) {
+        return res.status(400).json({ message: "timesheetIds array is required" });
+      }
+
+      const results = [];
+      for (const tsId of timesheetIds) {
+        const timesheet = await storage.getTimesheetById(tsId);
+        if (timesheet && !timesheet.isLocked) {
+          const updated = await storage.updateTimesheet(tsId, {
+            isLocked: true,
+            lockedBy: userId,
+            lockedAt: new Date(),
+          });
+          results.push(updated);
+        }
+      }
+
+      await storage.createAuditLog({
+        userId,
+        action: REMINDER_AUDIT_ACTIONS.BULK_LOCK,
+        details: { timesheetIds, lockedCount: results.length },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json({ locked: results.length, timesheets: results });
+    } catch (error) {
+      console.error("Error bulk locking timesheets:", error);
+      res.status(500).json({ message: "Failed to bulk lock timesheets" });
     }
   });
 
