@@ -1,0 +1,289 @@
+World-Class Test Pack — Replit Timesheet App
+
+0) Non-Negotiable Release Gates (Ship / No-Ship)
+
+NO-SHIP if any fail:
+	1.	Employee can view/alter approvals, policies, or other staff data (RBAC leak)
+	2.	Any submitted/approved timesheet can be changed without audit + acknowledgement + re-approval
+	3.	Overtime/leave calculations differ between UI and export
+	4.	Duplicate submissions/approvals create double pay rows
+	5.	Export totals don’t match stored breakdown (ordinary/OT/leave)
+	6.	Apprentice mismatch flags don’t trigger when they should
+	7.	Policy changes retroactively change past paid weeks (unless explicitly allowed)
+
+⸻
+
+1) Seed Data (One-Click Test Dataset)
+
+Create a fixed dataset that never changes between runs:
+
+Users
+	•	PA_1 (Principal Admin)
+	•	AD_1 (Admin – no overtime edit permission initially)
+	•	FM_A (Foreman)
+	•	TR_1 (Tradesman)
+	•	AP_1 (Apprentice)
+
+Jobs
+	•	JOB_A “ADFA Library”
+	•	JOB_B “28 Boote St”
+	•	JOB_C “Afterhours Gas Shutdown”
+
+Pay Profiles
+	•	TR_1 base rate: $55/hr
+	•	AP_1 base rate: $28/hr
+	•	Default overtime policy: >8hrs → first 2 hrs @1.5x, >10hrs @2.0x
+	•	Rounding: 0.25h
+	•	Minimum shift hours: OFF (then test ON)
+
+Supervisor Relationships
+	•	AP_1 supervisor = FM_A (required field daily)
+
+⸻
+
+2) Golden Week Scenarios (The “Truth Set”)
+
+Run these exact hours for the same week (Mon–Fri). This becomes your golden master for UI + DB + export comparisons.
+
+Scenario G1 — Normal week (no OT)
+
+TR_1: Mon–Fri 8.0h (JOB_A)
+Expected per day: Ordinary 8.0, OT 0, Total 8.0
+
+Scenario G2 — OT band 1 only
+
+TR_1 Tuesday 9.0h (JOB_A)
+Expected: Ordinary 8.0, OT1 1.0, OT2 0
+
+Scenario G3 — OT band 1 maxed
+
+TR_1 Wednesday 10.0h
+Expected: Ordinary 8.0, OT1 2.0, OT2 0
+
+Scenario G4 — OT band 2 active
+
+TR_1 Thursday 12.0h
+Expected: Ordinary 8.0, OT1 2.0, OT2 2.0
+
+Scenario G5 — Apprentice with supervisor + mismatch flag
+
+AP_1 Monday 8.0h with supervisor “FM_A”
+FM_A Monday 6.0h
+Expected: Admin flag + alert “hours mismatch (Apprentice vs Supervisor)”
+
+Scenario G6 — Leave triggers “week reason required”
+
+AP_1 Tuesday: Sick Leave (0 worked hours or sick hours depending on your design)
+Expected: Week submission blocked until week reason set (Sick Leave)
+If “Other” chosen → notes required.
+
+⸻
+
+3) Test Suites (Run Order)
+
+Suite A — Security & Permissions (RBAC) (Critical)
+
+A1. Employee isolation
+	•	TR_1 cannot view: admin dashboard, policy pages, approval queue, other users’ weeks
+	•	Direct URL attempts return 403 (not just “hidden UI”)
+
+A2. Permissioned policy editing
+	•	AD_1 initially cannot edit OT policies (no permission) → verify block
+	•	PA_1 grants OVERTIME_POLICY_EDIT → AD_1 can edit
+
+A3. IDOR test (record guessing)
+	•	As TR_1, attempt to load another user’s timesheet by ID
+	•	Expected: 403/404 with no data leak
+
+Pass = server-side enforcement everywhere.
+
+⸻
+
+Suite B — Timesheet Wizard UX & Data Integrity
+
+B1. Next/Back persistence
+	•	TR_1 enters Mon, Next to Tue, Back to Mon
+	•	Expected: values persist, no duplication
+
+B2. Draft resume
+	•	Close browser mid-week, re-open
+	•	Expected: draft is restored correctly
+
+B3. Validation
+	•	Missing job/hours blocks day save
+	•	AP_1 missing supervisor name blocks save/submit
+
+B4. Idempotency
+	•	Spam “Submit Week” 10 times quickly
+	•	Expected: exactly one submission
+
+⸻
+
+Suite C — Submission Locking + Status States
+
+C1. Submit locks employee
+	•	After submit: TR_1 cannot edit via UI or API
+	•	Status shown: Submitted (no approval details)
+
+C2. Reject unlock path
+	•	FM_A rejects with reason
+	•	TR_1 can edit and re-submit
+	•	Old submission preserved in audit history
+
+⸻
+
+Suite D — Foreman Approval (Hidden Workflow)
+
+D1. Foreman queue correctness
+	•	FM_A sees only assigned staff weeks awaiting approval
+
+D2. Employee can’t see workflow
+	•	TR_1 sees only “Approved/Rejected” status
+	•	No “Foreman step”, no queue, no internal IDs
+
+D3. Approve
+	•	FM_A approves → status changes everywhere
+
+⸻
+
+Suite E — Admin Edit + Acknowledgement + Re-approval Chain (Critical)
+
+E1. Admin edit triggers legal chain
+	•	After approval, AD_1 changes TR_1 Thursday from 12.0 → 11.0
+	•	Expected:
+	1.	Audit entry created (before/after + editor)
+	2.	TR_1 must acknowledge change
+	3.	FM_A must re-approve
+	4.	Export reflects latest approved state only (or flagged as amended pending approval)
+
+E2. Attempt bypass
+	•	Try editing approved record without forcing re-approval
+	•	Expected: blocked by backend rule
+
+⸻
+
+Suite F — Overtime Policy Engine (Math + Configuration) (Critical)
+
+F1. Calculation correctness (golden)
+Validate daily breakdown for G1–G4:
+	•	8.0 → 8.0 ordinary
+	•	9.0 → 8.0 ordinary + 1.0 @1.5
+	•	10.0 → 8.0 + 2.0 @1.5
+	•	12.0 → 8.0 + 2.0 @1.5 + 2.0 @2.0
+
+F2. Rounding
+	•	Enter 10.1h with 0.25 rounding
+	•	Expected: rounds consistently (document your direction: nearest/up/down) and matches export
+
+F3. Minimum shift hours
+	•	Set minShiftHours = 4.0
+	•	TR_1 enters 2.0h day
+	•	Expected: payable hours treated as 4.0 (but recorded hours remain 2.0) + audit note
+
+F4. Policy change non-retroactivity
+	•	Change OT threshold from 8.0 → 7.6 effective next Monday
+	•	Expected: past approved weeks remain calculated with old policy
+
+F5. Permissions
+	•	Only users with OVERTIME_POLICY_EDIT can change rates/times
+
+⸻
+
+Suite G — Leave + “Week Reason Required” Rule (Critical)
+
+G1. Trigger
+	•	Mark any day as Sick/Annual/etc.
+	•	Submit week without reason → blocked
+
+G2. Other requires notes
+	•	Week reason = Other with empty notes → blocked
+
+G3. Admin edit triggers reason requirement
+	•	Admin changes a normal day to leave after submission
+	•	Expected: reason becomes required + resets approvals
+
+⸻
+
+Suite H — Apprentice Supervisor Matching + Alerts (Critical)
+
+H1. Supervisor name required
+	•	AP_1 can’t submit any day without supervisor field
+
+H2. Mismatch detection
+	•	AP_1 8.0h, FM_A 6.0h same day → flag admin + alert
+
+H3. Supervisor missing timesheet
+	•	AP_1 logs hours, FM_A has no timesheet → flag admin
+
+H4. False positive control
+	•	If mismatch within tolerance (e.g., 0.25h rounding) → no alert (define tolerance)
+
+⸻
+
+Suite I — Exports (Xero-Ready Consistency) (Critical)
+
+I1. Export schema is stable
+	•	Headers and types don’t change between versions without explicit migration plan
+
+I2. Export equals database “truth”
+For each day:
+	•	ordinary hours + OT1 + OT2 + leave hours = total payable hours (or matches your defined model)
+	•	totals match UI exactly
+
+I3. Status filtering
+	•	Export only Approved (or chosen status), never draft/submitted unless explicitly requested
+
+I4. Audit linkage
+	•	Export includes reference to policy used + last approval timestamp
+
+⸻
+
+Suite J — Performance & Load (Replit-friendly)
+
+Run a scripted load test (or manual simulation):
+	•	50 employees submit within 1 minute
+	•	10 foremen approve 250 weeks in 5 minutes
+	•	Admin exports 5,000 line items
+
+Pass targets (example)
+	•	Submit < 1s median
+	•	Approval action < 1s median
+	•	Export < 10s for 1,000 rows; < 30s for 5,000 rows
+	•	No timeouts, no duplicates, no missing rows
+
+⸻
+
+Suite K — Abuse / Torture Pack (Find the cracks)
+	•	Double-click every critical action (submit/approve/export)
+	•	Refresh during submit
+	•	Network drop mid-save (simulate offline/online)
+	•	Two devices editing same draft week
+	•	Very long notes + special characters
+	•	Invalid decimals (8.3333), negative hours, 24+ hours
+	•	Week crossing month/year boundary
+	•	Daylight saving transition week
+
+⸻
+
+4) “Golden Master” Verification Method (What makes it world-class)
+
+You keep one canonical expected output:
+	•	Golden CSV export for the seed dataset
+	•	Golden JSON pay breakdown per day/employee/week
+
+Every release:
+	•	Generate export
+	•	Compare to golden
+	•	Any diff = investigate (unless intentional versioned change)
+
+⸻
+
+5) Test Run Log Template (Paste into your repo)
+
+TEST_RUN_LOG.md
+	•	Build version / commit
+	•	Date + tester
+	•	Suites executed
+	•	Pass/fail count
+	•	Defects (ID, severity, steps, expected vs actual)
+	•	Screenshots/exports attached
