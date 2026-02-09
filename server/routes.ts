@@ -221,6 +221,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
+      // Check if week has any non-standard leave days → require weekReason
+      const hasNonStandardLeave = DAYS.some(day => {
+        const entry = req.body[day];
+        return entry?.leaveType && entry.leaveType !== 'none';
+      });
+
+      if (hasNonStandardLeave) {
+        if (!req.body.weekReason || !String(req.body.weekReason).trim()) {
+          return res.status(400).json({ error: 'Week reason is required when the week contains leave days.' });
+        }
+        if (req.body.weekReason === 'other') {
+          if (!req.body.weekReasonNotes || String(req.body.weekReasonNotes).trim().length < 10) {
+            return res.status(400).json({ error: 'Please provide notes for the week reason (minimum 10 characters) when "Other" is selected.' });
+          }
+        }
+      }
+
       // Normalize daily entries and recalculate totals
       const normalizedDays: Record<string, any> = {};
       let totalKilometersFromDays = 0;
@@ -1886,6 +1903,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       csv += `Overtime R2,${timesheet.overtimeR2 || 0}\n`;
       csv += `Total Kilometers,${timesheet.totalKilometers || 0}\n`;
       csv += `Status,${timesheet.status}\n`;
+      if (timesheet.weekReason) {
+        csv += `Week Reason,${timesheet.weekReason}\n`;
+        if (timesheet.weekReasonNotes) {
+          csv += `Week Reason Notes,"${timesheet.weekReasonNotes}"\n`;
+        }
+      }
       
       // Log export
       await storage.createAuditLog({
@@ -1942,6 +1965,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       doc.text(`Employee: ${timesheet.employeeName}`);
       doc.text(`Week Ending: ${timesheet.weekEnding}`);
       doc.text(`Status: ${timesheet.status?.toUpperCase()}`);
+      if (timesheet.weekReason) {
+        const reasonLabel = timesheet.weekReason.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
+        doc.text(`Week Reason: ${reasonLabel}`);
+        if (timesheet.weekReasonNotes) {
+          doc.text(`Week Reason Notes: ${timesheet.weekReasonNotes}`);
+        }
+      }
       doc.moveDown();
       
       // Daily entries table

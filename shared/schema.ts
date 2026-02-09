@@ -295,6 +295,10 @@ export const timesheets = pgTable("timesheets", {
   signedByUserId: varchar("signed_by_user_id").references(() => users.id),
   signedAt: timestamp("signed_at"),
   
+  // Weekly completion reason (required when any day has non-standard leave)
+  weekReason: varchar("week_reason"), // sick_leave, annual_leave, rdo, public_holiday, compassionate_leave, unpaid_leave, tafe_training, workers_comp, other
+  weekReasonNotes: text("week_reason_notes"), // required when weekReason is 'other'
+  
   // Comments
   comments: text("comments"),
   

@@ -638,6 +638,7 @@ export default function AdminDashboard() {
                           <TableHead>Week Ending</TableHead>
                           <TableHead>Status</TableHead>
                           <TableHead>Total Hours</TableHead>
+                          <TableHead>Reason</TableHead>
                           <TableHead>Locked</TableHead>
                           <TableHead className="text-right">Actions</TableHead>
                         </TableRow>
@@ -653,6 +654,15 @@ export default function AdminDashboard() {
                               </Badge>
                             </TableCell>
                             <TableCell>{timesheet.totalHours || "-"}</TableCell>
+                            <TableCell data-testid={`text-reason-${timesheet.id}`}>
+                              {(timesheet as any).weekReason ? (
+                                <Badge variant="outline">
+                                  {(timesheet as any).weekReason.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase())}
+                                </Badge>
+                              ) : (
+                                <span className="text-muted-foreground">-</span>
+                              )}
+                            </TableCell>
                             <TableCell>
                               {timesheet.isLocked ? (
                                 <Lock className="w-4 h-4 text-amber-500" />

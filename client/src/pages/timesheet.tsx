@@ -87,6 +87,8 @@ const timesheetFormSchema = z.object({
     uploadedAt: z.string(),
   })).optional(),
   employeeDeclaration: z.boolean().optional(),
+  weekReason: z.string().optional(),
+  weekReasonNotes: z.string().optional(),
 });
 
 type TimesheetFormValues = z.infer<typeof timesheetFormSchema>;
@@ -128,6 +130,18 @@ const LEAVE_TYPES = [
   { value: 'annual', label: 'Annual Leave' },
   { value: 'personal', label: 'Personal Leave' },
   { value: 'rdo', label: 'RDO/TOIL' },
+  { value: 'other', label: 'Other' },
+];
+
+const WEEK_REASON_OPTIONS = [
+  { value: 'sick_leave', label: 'Sick Leave' },
+  { value: 'annual_leave', label: 'Annual Leave' },
+  { value: 'rdo', label: 'RDO / Day Off' },
+  { value: 'public_holiday', label: 'Public Holiday' },
+  { value: 'compassionate_leave', label: 'Compassionate Leave' },
+  { value: 'unpaid_leave', label: 'Unpaid Leave' },
+  { value: 'tafe_training', label: 'TAFE / Training' },
+  { value: 'workers_comp', label: 'Workers Comp' },
   { value: 'other', label: 'Other' },
 ];
 
@@ -247,6 +261,8 @@ export default function TimesheetPage() {
       totalKilometers: undefined,
       comments: '',
       employeeDeclaration: false,
+      weekReason: '',
+      weekReasonNotes: '',
     },
   });
 
@@ -468,6 +484,15 @@ export default function TimesheetPage() {
   const onSubmit = (data: TimesheetFormValues) => {
     submitMutation.mutate(data);
   };
+
+  const weekHasNonStandardLeave = (): boolean => {
+    return DAYS.some(day => {
+      const entry = watchedValues[day];
+      return entry?.leaveType && entry.leaveType !== 'none';
+    });
+  };
+
+  const weekReasonRequired = weekHasNonStandardLeave();
 
   const dayHasData = (day: string): boolean => {
     const entry = watchedValues[day as typeof DAYS[number]];
@@ -848,6 +873,7 @@ export default function TimesheetPage() {
                 setShowConfirmSubmit={setShowConfirmSubmit}
                 submitMutation={submitMutation}
                 onSubmit={onSubmit}
+                weekReasonRequired={weekReasonRequired}
               />
             )}
 
@@ -885,7 +911,9 @@ export default function TimesheetPage() {
                       submitMutation.isPending || 
                       !form.watch('employeeDeclaration') || 
                       !form.watch('employeeSignature')?.trim() || 
-                      !form.watch('signatureDate')
+                      !form.watch('signatureDate') ||
+                      (weekReasonRequired && !form.watch('weekReason')) ||
+                      (form.watch('weekReason') === 'other' && (!form.watch('weekReasonNotes') || (form.watch('weekReasonNotes') || '').trim().length < 10))
                     }
                     data-testid="button-submit-week"
                   >
@@ -1280,6 +1308,7 @@ function ReviewStep({
   setShowConfirmSubmit,
   submitMutation,
   onSubmit,
+  weekReasonRequired,
 }: {
   form: any;
   watchedValues: any;
@@ -1290,6 +1319,7 @@ function ReviewStep({
   setShowConfirmSubmit: (v: boolean) => void;
   submitMutation: any;
   onSubmit: (data: any) => void;
+  weekReasonRequired: boolean;
 }) {
   const totalWeekHours = getTotalHoursForWeek();
 
@@ -1404,6 +1434,85 @@ function ReviewStep({
           )}
         </CardContent>
       </Card>
+
+      {/* Week Reason (required when any day has non-standard leave) */}
+      {weekReasonRequired && (
+        <Card className={cn(!watchedValues.weekReason && "border-destructive")} data-testid="card-week-reason">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-destructive" />
+              Week Reason Required <span className="text-destructive">*</span>
+            </CardTitle>
+            <CardDescription>
+              This week includes non-standard leave days. Please select the primary reason.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <FormField
+              control={form.control}
+              name="weekReason"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Reason <span className="text-destructive">*</span></FormLabel>
+                  <Select
+                    onValueChange={field.onChange}
+                    value={field.value || ''}
+                  >
+                    <FormControl>
+                      <SelectTrigger
+                        className={cn(!field.value && "border-destructive")}
+                        data-testid="select-week-reason"
+                      >
+                        <SelectValue placeholder="Select a reason..." />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      {WEEK_REASON_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value} data-testid={`option-week-reason-${opt.value}`}>
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {!field.value && (
+                    <p className="text-xs text-destructive" data-testid="error-week-reason">
+                      Week reason is required when leave days are present.
+                    </p>
+                  )}
+                </FormItem>
+              )}
+            />
+
+            {watchedValues.weekReason === 'other' && (
+              <FormField
+                control={form.control}
+                name="weekReasonNotes"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Notes <span className="text-destructive">*</span></FormLabel>
+                    <FormControl>
+                      <Textarea
+                        {...field}
+                        rows={3}
+                        placeholder="Please describe the reason (minimum 10 characters)..."
+                        className={cn(
+                          (!field.value || field.value.trim().length < 10) && "border-destructive"
+                        )}
+                        data-testid="input-week-reason-notes"
+                      />
+                    </FormControl>
+                    {(!field.value || field.value.trim().length < 10) && (
+                      <p className="text-xs text-destructive" data-testid="error-week-reason-notes">
+                        {!field.value?.trim() ? 'Notes are required when reason is "Other".' : `Please enter at least 10 characters (${field.value.trim().length}/10).`}
+                      </p>
+                    )}
+                  </FormItem>
+                )}
+              />
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Office Use Totals */}
       <Card>

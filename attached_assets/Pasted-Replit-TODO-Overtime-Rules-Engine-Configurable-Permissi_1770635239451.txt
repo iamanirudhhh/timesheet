@@ -1,0 +1,112 @@
+Replit TODO — Overtime Rules Engine (Configurable + Permissioned)
+
+1) Data Model Updates (DB)
+	•	Create table/entity: OvertimePolicy
+	•	policyName (string) e.g. “Default OT”
+	•	ordinaryDailyHours (decimal) default 8.0
+	•	otBand1Hours (decimal) default 2.0 (hours 8–10)
+	•	otBand1Multiplier (decimal) default 1.5
+	•	otBand2Multiplier (decimal) default 2.0 (hours >10)
+	•	minShiftHours (decimal, nullable) (admin-set minimum payable hours if required)
+	•	roundingIncrement (decimal) e.g. 0.25 hours
+	•	appliesBy enum: DAILY / WEEKLY (default DAILY)
+	•	effectiveFrom (date)
+	•	isActive (bool)
+	•	Create linkage: EmployeePayProfile
+	•	employeeId
+	•	overtimePolicyId (supports different policies per employee/team/job)
+	•	baseHourlyRate
+	•	optional: awardTag / agreementTag (for reporting only)
+
+2) Permissions (Role-Based Access)
+	•	Add permission flags:
+	•	OVERTIME_POLICY_VIEW
+	•	OVERTIME_POLICY_EDIT
+	•	OVERTIME_POLICY_ASSIGN
+	•	PAYROLL_EXPORT_VIEW
+	•	PAYROLL_EXPORT_RUN
+	•	Ensure only Principal Admin can grant OVERTIME_POLICY_EDIT (or make it configurable).
+
+3) Admin Dashboard (Config UI)
+	•	Build Overtime Policy Manager page:
+	•	Create / edit / clone policies
+	•	Set ordinary hours threshold (default 8)
+	•	Set band multipliers (1.5x, 2.0x)
+	•	Set band definitions (e.g. first 2 hours after threshold)
+	•	Set minimum shift hours (optional)
+	•	Set rounding rules (0.1 / 0.25 / 0.5)
+	•	Effective date + activation toggle
+	•	Build Policy Assignment UI:
+	•	Assign policy to employee (or team/role)
+	•	Bulk assign to multiple employees
+	•	Show “currently active policy” per employee
+
+4) Core Calculation Engine (Backend)
+	•	Implement function: calculateDailyPayBreakdown(hoursWorked, baseRate, policy)
+	•	Inputs: hoursWorked (decimal), baseRate, policy
+	•	Outputs:
+	•	ordinaryHours
+	•	otHoursBand1
+	•	otHoursBand2
+	•	ordinaryPay
+	•	otPayBand1
+	•	otPayBand2
+	•	totalPay
+	•	Apply rules:
+	•	If minShiftHours set and hoursWorked < minShiftHours → treat payable hours as min (but keep recorded hours separate)
+	•	Ordinary hours = min(hoursWorked, ordinaryDailyHours)
+	•	Band 1 OT hours = min(max(hoursWorked - ordinaryDailyHours, 0), otBand1Hours)
+	•	Band 2 OT hours = max(hoursWorked - (ordinaryDailyHours + otBand1Hours), 0)
+	•	Pay = hours * baseRate * multiplier
+	•	Add rounding normalization using roundingIncrement.
+
+5) Timesheet Wizard + UI Breakdown
+	•	In daily entry page, show live pay preview:
+	•	Ordinary hours, OT (1.5x), OT (2.0x)
+	•	Total pay estimate (if your app shows pay—optional)
+	•	When hours exceed ordinary hours, show an OT badge and breakdown.
+	•	Ensure apprentices/trades/foreman pay profiles can differ.
+
+6) Compliance & Audit Logging (Critical)
+	•	Create audit log events:
+	•	OVERTIME_POLICY_CREATED
+	•	OVERTIME_POLICY_UPDATED
+	•	OVERTIME_POLICY_ASSIGNED
+	•	Store before/after JSON snapshots for policy changes.
+	•	Store policy ID + effective date against each timesheet line at submission time (so payroll can reproduce historical calculations even if policy later changes).
+
+7) Xero/Payroll Export Mapping Prep
+	•	Export fields to include:
+	•	ordinary hours
+	•	OT 1.5 hours
+	•	OT 2.0 hours
+	•	base rate + multipliers used
+	•	overtimePolicyId + policyName
+	•	Ensure export is reproducible for historical periods.
+
+8) Test Plan Additions (Must)
+	•	Test: 8.0 hours → all ordinary, no OT
+	•	Test: 9.0 hours → 8 ordinary + 1 @ 1.5x
+	•	Test: 10.0 hours → 8 ordinary + 2 @ 1.5x
+	•	Test: 12.0 hours → 8 ordinary + 2 @ 1.5x + 2 @ 2.0x
+	•	Test: rounding edge cases (10.01, 9.99 with rounding increment)
+	•	Test: minimum shift hours (e.g. min 4hrs, user works 2hrs)
+	•	Test: permission enforcement (employee cannot view/edit policies; admin without permission blocked)
+	•	Test: audit log exists for every policy change
+
+9) “Australian Law Reflection” (Implementation Guardrails)
+	•	Add admin disclaimer text: “Overtime rules must match the applicable award/enterprise agreement/contract.”
+	•	Add “policy notes” field to store what instrument it’s based on.
+	•	Add optional toggle: Time Off In Lieu (TOIL) support later (many agreements allow it, with rules).  ￼
+
+⸻
+
+Default Policy Template (Your Requested Rule)
+	•	Ordinary: 0–8 hrs @ 1.0x
+	•	OT Band 1: 8–10 hrs (first 2 hrs) @ 1.5x
+	•	OT Band 2: >10 hrs @ 2.0x
+
+This matches a very common construction-style OT structure, but you’ll keep it compliant by making it policy-driven and adjustable.  ￼
+
+If you tell me your stack (e.g. Next.js + Prisma + Postgres or Supabase), I’ll turn this TODO into:
+	1.	the exact DB schema, 2) the calculation function code, and 3) the admin UI components + routes.
