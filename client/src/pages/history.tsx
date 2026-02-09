@@ -150,27 +150,27 @@ export default function HistoryPage() {
             <CardContent>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <div className="text-center p-3 bg-muted rounded-lg">
-                  <p className="text-xl font-bold">{employmentSummary.totals.totalHoursWorked.toFixed(1)}</p>
+                  <p className="text-xl font-bold">{Number(employmentSummary.totals?.totalHoursWorked || 0).toFixed(1)}</p>
                   <p className="text-xs text-muted-foreground">Total Hours Worked</p>
                 </div>
                 <div className="text-center p-3 bg-muted rounded-lg">
-                  <p className="text-xl font-bold">{(employmentSummary.totals.overtimeR1 + employmentSummary.totals.overtimeR2).toFixed(1)}</p>
+                  <p className="text-xl font-bold">{(Number(employmentSummary.totals?.overtimeR1 || 0) + Number(employmentSummary.totals?.overtimeR2 || 0)).toFixed(1)}</p>
                   <p className="text-xs text-muted-foreground">Overtime Hours</p>
                 </div>
                 <div className="text-center p-3 bg-muted rounded-lg">
-                  <p className="text-xl font-bold">{employmentSummary.totals.sickLeave.toFixed(1)}</p>
+                  <p className="text-xl font-bold">{Number(employmentSummary.totals?.sickLeave || 0).toFixed(1)}</p>
                   <p className="text-xs text-muted-foreground">Sick Leave</p>
                 </div>
                 <div className="text-center p-3 bg-muted rounded-lg">
-                  <p className="text-xl font-bold">{employmentSummary.totals.annualLeave.toFixed(1)}</p>
+                  <p className="text-xl font-bold">{Number(employmentSummary.totals?.annualLeave || 0).toFixed(1)}</p>
                   <p className="text-xs text-muted-foreground">Annual Leave</p>
                 </div>
                 <div className="text-center p-3 bg-muted rounded-lg">
-                  <p className="text-xl font-bold">{employmentSummary.totals.rdo.toFixed(1)}</p>
+                  <p className="text-xl font-bold">{Number(employmentSummary.totals?.rdo || 0).toFixed(1)}</p>
                   <p className="text-xs text-muted-foreground">RDO Hours</p>
                 </div>
                 <div className="text-center p-3 bg-muted rounded-lg">
-                  <p className="text-xl font-bold">{employmentSummary.totals.kilometers}</p>
+                  <p className="text-xl font-bold">{Number(employmentSummary.totals?.kilometers || 0)}</p>
                   <p className="text-xs text-muted-foreground">Total KM</p>
                 </div>
                 <div className="text-center p-3 bg-muted rounded-lg">

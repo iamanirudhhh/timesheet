@@ -677,23 +677,23 @@ export default function AdminDashboard() {
                   {workforceSummary ? (
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                       <div className="text-center p-4 bg-muted rounded-lg">
-                        <p className="text-2xl font-bold">{workforceSummary.totals.hours.toFixed(1)}</p>
+                        <p className="text-2xl font-bold">{Number(workforceSummary.totals?.hours || 0).toFixed(1)}</p>
                         <p className="text-xs text-muted-foreground">Total Hours</p>
                       </div>
                       <div className="text-center p-4 bg-muted rounded-lg">
-                        <p className="text-2xl font-bold">{workforceSummary.totals.overtime.toFixed(1)}</p>
+                        <p className="text-2xl font-bold">{Number(workforceSummary.totals?.overtime || 0).toFixed(1)}</p>
                         <p className="text-xs text-muted-foreground">Total Overtime</p>
                       </div>
                       <div className="text-center p-4 bg-muted rounded-lg">
-                        <p className="text-2xl font-bold">{workforceSummary.totals.sickLeave.toFixed(1)}</p>
+                        <p className="text-2xl font-bold">{Number(workforceSummary.totals?.sickLeave || 0).toFixed(1)}</p>
                         <p className="text-xs text-muted-foreground">Sick Leave Hours</p>
                       </div>
                       <div className="text-center p-4 bg-muted rounded-lg">
-                        <p className="text-2xl font-bold">{workforceSummary.totals.annualLeave.toFixed(1)}</p>
+                        <p className="text-2xl font-bold">{Number(workforceSummary.totals?.annualLeave || 0).toFixed(1)}</p>
                         <p className="text-xs text-muted-foreground">Annual Leave Hours</p>
                       </div>
                       <div className="text-center p-4 bg-muted rounded-lg">
-                        <p className="text-2xl font-bold">{workforceSummary.totals.kilometers}</p>
+                        <p className="text-2xl font-bold">{Number(workforceSummary.totals?.kilometers || 0)}</p>
                         <p className="text-xs text-muted-foreground">Total KM Travelled</p>
                       </div>
                     </div>
