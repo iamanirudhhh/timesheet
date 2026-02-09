@@ -1,0 +1,53 @@
+Add a Foreman Approval system to the Timesheet app with the following rules. Do not add extra features beyond what is listed.
+
+1) Foreman Approval (hidden from employee)
+- Add a required approval step where the foreman of the employee must approve the employee’s submitted timesheet.
+- The employee must NOT be able to see the approval workflow, approval status, approval buttons, or any approval history.
+- The employee experience remains: fill timesheet → submit → (they just see “Submitted” or “Submitted successfully” with no approval details).
+- Only the employee’s assigned foreman (set in Admin > Employee Profile) and Admin users can view/act on approvals.
+
+2) Data model changes
+- Add to Employee profile: foremanUserId (required for employees who need foreman approval).
+- Add to Timesheet: 
+  - status values: DRAFT, SUBMITTED, FOREMAN_APPROVED, ADMIN_APPROVED (or equivalent)
+  - submittedAt, foremanApprovedAt, foremanApprovedBy, adminApprovedAt, adminApprovedBy
+  - approvalRequired boolean (defaults true if foremanUserId exists)
+- Ensure audit logging records: submit, foreman approval, admin approval, rejection/return (if app supports return).
+
+3) Foreman UI
+- Create a simple “Foreman Inbox” page showing only timesheets that are SUBMITTED and belong to employees where employee.foremanUserId == currentUser.id.
+- Foreman can: Approve (moves to FOREMAN_APPROVED), and optionally “Return” or “Reject” only if that already exists in the app (do not introduce if not present).
+- Foreman sees: employee name, pay period, totals, daily breakdown, and any notes/attachments already present.
+- Keep it minimal: 1 click approve, confirmation toast, removed from inbox.
+
+4) Admin workflow
+- Admin can see timesheets at all statuses.
+- Admin approval should only be possible after FOREMAN_APPROVED (unless employee has no foremanUserId, in which case admin can approve after SUBMITTED).
+- When a timesheet is SUBMITTED but missing foremanUserId (and approvalRequired would be true), flag it for admin as a configuration issue.
+
+5) Notifications
+- When an employee submits a timesheet that requires foreman approval: notify the foreman (email or in-app, whichever system already exists) with a link to the foreman inbox.
+- If a timesheet remains unapproved past the existing cut-off/reminder schedule: send admin an “important/high priority” email (use the system already used for “missing timesheet” alerts).
+
+6) Apprentice supervisor name + cross-check
+- For employees marked as apprentices (use existing field if present; if not present, use a boolean isApprentice on Employee Profile):
+  - In the timesheet daily entry UI, require a field: headSupervisorName (text) OR headSupervisorUserId (preferred if supervisors are users).
+  - This field is required per day for apprentices.
+- Add validation + flagging:
+  - If the apprentice’s entered supervisor name/user does not match an existing supervisor user (if user selection exists), flag admin.
+  - Compare apprentice’s submitted hours for that day vs the selected supervisor’s timesheet hours for that same date.
+  - If the hours do not match, create an admin flag and send an admin alert: “Possible incorrect submission” including apprentice name, date, apprentice hours, supervisor name, supervisor hours, and links to both timesheets.
+  - Do not block submission; just flag and alert.
+
+7) Permissions & visibility requirements
+- Employees cannot view foreman/admin approval states, names, timestamps, audit entries related to approval, or flags.
+- Foremen can only see and act on their assigned employees’ submissions.
+- Admin can see everything.
+
+8) Testing requirements
+- Add tests or manual test checklist items:
+  - Employee submits → foreman receives notification → foreman approves → admin can approve.
+  - Employee cannot see approval status at any point.
+  - Apprentice daily supervisor required; missing field blocks submission.
+  - Apprentice hours mismatch generates admin flag + alert.
+  - Supervisor not found generates admin flag + alert.

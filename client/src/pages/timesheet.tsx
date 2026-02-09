@@ -14,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
-import { Settings, LogOut, Save, Send, Calendar, Plus, Trash2, MapPin, Shield, Crown, History, AlertTriangle, Bell, X, ExternalLink, ChevronDown } from "lucide-react";
+import { Settings, LogOut, Save, Send, Calendar, Plus, Trash2, MapPin, Shield, Crown, History, AlertTriangle, Bell, X, ExternalLink, ChevronDown, HardHat } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -516,6 +516,22 @@ export default function TimesheetPage() {
               </TooltipTrigger>
               <TooltipContent>Timesheet History</TooltipContent>
             </Tooltip>
+            {(user?.role === USER_ROLES.ADMIN || user?.role === USER_ROLES.PRINCIPAL) && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Link href="/foreman">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      data-testid="button-foreman-inbox"
+                    >
+                      <HardHat className="w-4 h-4" />
+                    </Button>
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent>Foreman Inbox</TooltipContent>
+              </Tooltip>
+            )}
             {(user?.role === USER_ROLES.ADMIN || user?.role === USER_ROLES.PRINCIPAL) && (
               <Tooltip>
                 <TooltipTrigger asChild>

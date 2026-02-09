@@ -16,6 +16,7 @@ import {
   distanceCache,
   reminderSchedules,
   roleTemplates,
+  adminFlags,
   type User,
   type UpsertUser,
   type Timesheet,
@@ -50,11 +51,13 @@ import {
   type InsertReminderSchedule,
   type RoleTemplate,
   type InsertRoleTemplate,
+  type AdminFlag,
+  type InsertAdminFlag,
   USER_ROLES,
   PERMISSION_KEYS,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, and, desc, inArray, sql, ilike } from "drizzle-orm";
+import { eq, and, desc, inArray, sql, ilike, or } from "drizzle-orm";
 
 export function normalizeAddress(address: string): string {
   let normalized = address.toLowerCase().trim().replace(/\s+/g, ' ');
@@ -138,6 +141,15 @@ export interface IStorage {
   updateRoleTemplate(id: string, data: Partial<InsertRoleTemplate>): Promise<RoleTemplate>;
   deleteRoleTemplate(id: string): Promise<void>;
   applyRoleTemplate(userId: string, templateId: string, grantedBy: string): Promise<void>;
+
+  // Admin Flags operations
+  getAdminFlags(options?: { status?: string; flagType?: string }): Promise<AdminFlag[]>;
+  createAdminFlag(data: InsertAdminFlag): Promise<AdminFlag>;
+  resolveAdminFlag(id: string, resolvedBy: string): Promise<AdminFlag>;
+
+  // Foreman operations
+  getTimesheetsForForeman(foremanUserId: string): Promise<Timesheet[]>;
+  getEmployeesByForeman(foremanUserId: string): Promise<User[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -301,7 +313,12 @@ export class DatabaseStorage implements IStorage {
     return await db
       .select()
       .from(timesheets)
-      .where(eq(timesheets.status, 'submitted'))
+      .where(
+        or(
+          eq(timesheets.status, 'submitted'),
+          eq(timesheets.status, 'foreman_approved')
+        )
+      )
       .orderBy(desc(timesheets.submittedAt));
   }
 
@@ -895,6 +912,60 @@ export class DatabaseStorage implements IStorage {
     for (const permission of templatePermissions) {
       await this.grantPermission(userId, permission, grantedBy);
     }
+  }
+
+  // Admin Flags operations
+  async getAdminFlags(options?: { status?: string; flagType?: string }): Promise<AdminFlag[]> {
+    let query = db.select().from(adminFlags);
+    const conditions = [];
+    if (options?.status) conditions.push(eq(adminFlags.status, options.status));
+    if (options?.flagType) conditions.push(eq(adminFlags.flagType, options.flagType));
+    if (conditions.length > 0) {
+      return await query.where(and(...conditions)).orderBy(desc(adminFlags.createdAt));
+    }
+    return await query.orderBy(desc(adminFlags.createdAt));
+  }
+
+  async createAdminFlag(data: InsertAdminFlag): Promise<AdminFlag> {
+    const [flag] = await db.insert(adminFlags).values(data).returning();
+    return flag;
+  }
+
+  async resolveAdminFlag(id: string, resolvedBy: string): Promise<AdminFlag> {
+    const [flag] = await db
+      .update(adminFlags)
+      .set({ status: 'resolved', resolvedBy, resolvedAt: new Date() })
+      .where(eq(adminFlags.id, id))
+      .returning();
+    return flag;
+  }
+
+  // Foreman operations
+  async getTimesheetsForForeman(foremanUserId: string): Promise<Timesheet[]> {
+    const assignedEmployees = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.foremanUserId, foremanUserId), eq(users.isActive, true)));
+    
+    const employeeIds = assignedEmployees.map(e => e.id);
+    if (employeeIds.length === 0) return [];
+
+    return await db
+      .select()
+      .from(timesheets)
+      .where(and(
+        inArray(timesheets.userId, employeeIds),
+        eq(timesheets.status, 'submitted')
+      ))
+      .orderBy(desc(timesheets.submittedAt));
+  }
+
+  async getEmployeesByForeman(foremanUserId: string): Promise<User[]> {
+    return await db
+      .select()
+      .from(users)
+      .where(and(eq(users.foremanUserId, foremanUserId), eq(users.isActive, true)))
+      .orderBy(users.lastName, users.firstName);
   }
 }
 

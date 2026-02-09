@@ -11,6 +11,7 @@ import {
   AUDIT_ACTIONS,
   TIMESHEET_STATUS,
   REMINDER_AUDIT_ACTIONS,
+  ADMIN_FLAG_TYPES,
 } from "@shared/schema";
 import { registerObjectStorageRoutes } from "./replit_integrations/object_storage";
 import { reminderScheduler } from "./reminderScheduler";
@@ -237,8 +238,108 @@ export async function registerRoutes(app: Express): Promise<Server> {
         userAgent: req.headers['user-agent'],
       });
       
-      // TODO: Send email with timesheet PDF
-      // This will be implemented when email integration is set up
+      // Foreman notification and apprentice cross-check (async, non-blocking)
+      (async () => {
+        try {
+          const employee = await storage.getUser(userId);
+          if (!employee) return;
+
+          // If employee has a foreman, notify them
+          if (employee.foremanUserId) {
+            const foreman = await storage.getUser(employee.foremanUserId);
+            if (foreman?.email) {
+              await emailService.send({
+                to: foreman.email,
+                subject: `Timesheet submitted by ${employee.firstName} ${employee.lastName}`,
+                text: `${employee.firstName} ${employee.lastName} has submitted a timesheet for the week ending ${cleanedData.weekEnding}. Please review and approve it in your Foreman Inbox.`,
+                html: `<p><strong>${employee.firstName} ${employee.lastName}</strong> has submitted a timesheet for the week ending <strong>${cleanedData.weekEnding}</strong>.</p><p>Please review and approve it in your <a href="/foreman">Foreman Inbox</a>.</p>`,
+              });
+            }
+          } else if (employee.role === 0) {
+            // Employee with no foreman assigned - flag for admin
+            await storage.createAdminFlag({
+              flagType: ADMIN_FLAG_TYPES.MISSING_FOREMAN_CONFIG,
+              timesheetId: timesheet.id,
+              userId: employee.id,
+              details: { 
+                employeeName: `${employee.firstName} ${employee.lastName}`,
+                weekEnding: cleanedData.weekEnding,
+                message: 'Employee submitted timesheet but has no foreman assigned'
+              },
+            });
+          }
+
+          // Apprentice supervisor cross-check
+          if (employee.isApprentice) {
+            const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
+            for (const day of days) {
+              const entry = cleanedData[day] as any;
+              if (!entry?.hours || entry.hours <= 0) continue;
+
+              const supervisorUserId = entry.headSupervisorUserId;
+              const supervisorName = entry.headSupervisorName;
+
+              // Check if supervisor user exists (if userId provided)
+              if (supervisorUserId) {
+                const supervisor = await storage.getUser(supervisorUserId);
+                if (!supervisor) {
+                  await storage.createAdminFlag({
+                    flagType: ADMIN_FLAG_TYPES.APPRENTICE_SUPERVISOR_NOT_FOUND,
+                    timesheetId: timesheet.id,
+                    userId: employee.id,
+                    details: {
+                      apprenticeName: `${employee.firstName} ${employee.lastName}`,
+                      day,
+                      supervisorUserId,
+                      supervisorName: supervisorName || 'Unknown',
+                      message: `Supervisor user not found for ${day}`
+                    },
+                  });
+                  continue;
+                }
+
+                // Compare hours with supervisor's timesheet for the same week
+                const supervisorTimesheet = await storage.getTimesheetByUserAndWeek(supervisorUserId, cleanedData.weekEnding);
+                if (supervisorTimesheet) {
+                  const supervisorEntry = (supervisorTimesheet as any)[day] as any;
+                  const supervisorHours = supervisorEntry?.hours || 0;
+                  const apprenticeHours = entry.hours || 0;
+                  if (Math.abs(apprenticeHours - supervisorHours) > 0.5) {
+                    await storage.createAdminFlag({
+                      flagType: ADMIN_FLAG_TYPES.APPRENTICE_HOURS_MISMATCH,
+                      timesheetId: timesheet.id,
+                      userId: employee.id,
+                      targetUserId: supervisorUserId,
+                      details: {
+                        apprenticeName: `${employee.firstName} ${employee.lastName}`,
+                        supervisorName: `${supervisor.firstName} ${supervisor.lastName}`,
+                        day,
+                        apprenticeHours,
+                        supervisorHours,
+                        message: `Hours mismatch on ${day}: apprentice ${apprenticeHours}h vs supervisor ${supervisorHours}h`
+                      },
+                    });
+
+                    // Notify admins
+                    const admins = await storage.getAdminUsers();
+                    for (const admin of admins) {
+                      if (admin.email) {
+                        await emailService.send({
+                          to: admin.email,
+                          subject: `[Alert] Apprentice hours mismatch - ${employee.firstName} ${employee.lastName}`,
+                          text: `Possible incorrect submission: ${employee.firstName} ${employee.lastName} reported ${apprenticeHours}h on ${day}, but supervisor ${supervisor.firstName} ${supervisor.lastName} reported ${supervisorHours}h.`,
+                        });
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        } catch (err) {
+          console.error("Error in post-submit processing:", err);
+        }
+      })();
       
       res.json(timesheet);
     } catch (error) {
@@ -663,6 +764,70 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Assign foreman to employee (admin/principal only)
+  app.patch('/api/admin/users/:id/foreman', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const { foremanUserId } = req.body;
+      const targetUserId = req.params.id;
+      const actorId = req.user.claims.sub;
+
+      const targetUser = await storage.getUser(targetUserId);
+      if (!targetUser) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      const updatedUser = await storage.updateUser(targetUserId, { foremanUserId: foremanUserId || null });
+
+      await storage.createAuditLog({
+        userId: actorId,
+        targetUserId,
+        action: 'foreman_assigned',
+        details: { foremanUserId: foremanUserId || null },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json(updatedUser);
+    } catch (error) {
+      console.error("Error assigning foreman:", error);
+      res.status(500).json({ message: "Failed to assign foreman" });
+    }
+  });
+
+  // Toggle apprentice status (admin/principal only)
+  app.patch('/api/admin/users/:id/apprentice', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const { isApprentice } = req.body;
+      const targetUserId = req.params.id;
+      const actorId = req.user.claims.sub;
+
+      if (typeof isApprentice !== 'boolean') {
+        return res.status(400).json({ message: "isApprentice must be a boolean" });
+      }
+
+      const targetUser = await storage.getUser(targetUserId);
+      if (!targetUser) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      const updatedUser = await storage.updateUser(targetUserId, { isApprentice });
+
+      await storage.createAuditLog({
+        userId: actorId,
+        targetUserId,
+        action: 'apprentice_status_changed',
+        details: { isApprentice },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json(updatedUser);
+    } catch (error) {
+      console.error("Error updating apprentice status:", error);
+      res.status(500).json({ message: "Failed to update apprentice status" });
+    }
+  });
+
   // ============= PERMISSION ROUTES =============
 
   // Get user permissions (admin can view all, users can view own)
@@ -780,7 +945,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Update user role
-      await storage.updateUserRole(targetUserId, roleTemplate.role);
+      await storage.updateUser(targetUserId, { role: roleTemplate.role, isAdmin: roleTemplate.role >= USER_ROLES.ADMIN ? 1 : 0 });
 
       // Clear existing permissions
       const existingPerms = await storage.getUserPermissions(targetUserId);
@@ -822,12 +987,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const results = [];
       for (const id of timesheetIds) {
         try {
-          const ts = await storage.getTimesheet(id);
-          if (!ts || ts.status !== 'submitted') {
-            results.push({ id, status: 'skipped', reason: 'Not in submitted status' });
+          const ts = await storage.getTimesheetById(id);
+          if (!ts) {
+            results.push({ id, status: 'skipped', reason: 'Not found' });
             continue;
           }
-          await storage.approveTimesheet(id, actorId);
+          // Check if foreman approval is required
+          const emp = await storage.getUser(ts.userId);
+          const needsForeman = !!emp?.foremanUserId;
+          const validStatus = needsForeman ? 'foreman_approved' : 'submitted';
+          if (ts.status !== validStatus) {
+            results.push({ id, status: 'skipped', reason: `Not in ${validStatus} status` });
+            continue;
+          }
+          await storage.updateTimesheet(id, {
+            status: 'approved',
+            approvedBy: actorId,
+            approvedAt: new Date(),
+            isLocked: true,
+            lockedBy: actorId,
+            lockedAt: new Date(),
+          } as any);
           await storage.createAuditLog({
             userId: actorId,
             timesheetId: id,
@@ -952,7 +1132,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Approve timesheet (admin only)
+  // Approve timesheet (admin only) - requires foreman approval first if employee has a foreman
   app.post('/api/admin/timesheets/:id/approve', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
     try {
       const timesheetId = req.params.id;
@@ -963,8 +1143,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Timesheet not found" });
       }
 
-      if (timesheet.status !== TIMESHEET_STATUS.SUBMITTED) {
-        return res.status(400).json({ message: "Timesheet must be in submitted status to approve" });
+      // Check if foreman approval is required
+      const employee = await storage.getUser(timesheet.userId);
+      const requiresForemanApproval = !!employee?.foremanUserId;
+
+      if (requiresForemanApproval) {
+        if (timesheet.status !== TIMESHEET_STATUS.FOREMAN_APPROVED) {
+          return res.status(400).json({ message: "Timesheet must be foreman-approved before admin approval" });
+        }
+      } else {
+        if (timesheet.status !== TIMESHEET_STATUS.SUBMITTED) {
+          return res.status(400).json({ message: "Timesheet must be in submitted status to approve" });
+        }
       }
 
       const updatedTimesheet = await storage.updateTimesheet(timesheetId, {
@@ -976,7 +1166,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         lockedAt: new Date(),
       } as any);
 
-      // Create audit log
       await storage.createAuditLog({
         userId: actorId,
         timesheetId,
@@ -1218,6 +1407,168 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error locking/unlocking timesheet:", error);
       res.status(500).json({ message: "Failed to lock/unlock timesheet" });
+    }
+  });
+
+  // ============= FOREMAN ROUTES =============
+
+  // Get foreman inbox - timesheets submitted by assigned employees
+  app.get('/api/foreman/inbox', isAuthenticated, async (req: any, res) => {
+    try {
+      const foremanId = req.user.claims.sub;
+      const timesheets = await storage.getTimesheetsForForeman(foremanId);
+      res.json(timesheets);
+    } catch (error) {
+      console.error("Error fetching foreman inbox:", error);
+      res.status(500).json({ message: "Failed to fetch foreman inbox" });
+    }
+  });
+
+  // Get foreman's assigned employees
+  app.get('/api/foreman/employees', isAuthenticated, async (req: any, res) => {
+    try {
+      const foremanId = req.user.claims.sub;
+      const employees = await storage.getEmployeesByForeman(foremanId);
+      res.json(employees);
+    } catch (error) {
+      console.error("Error fetching foreman employees:", error);
+      res.status(500).json({ message: "Failed to fetch foreman employees" });
+    }
+  });
+
+  // Foreman approves a timesheet
+  app.post('/api/foreman/timesheets/:id/approve', isAuthenticated, async (req: any, res) => {
+    try {
+      const timesheetId = req.params.id;
+      const foremanId = req.user.claims.sub;
+
+      const timesheet = await storage.getTimesheetById(timesheetId);
+      if (!timesheet) {
+        return res.status(404).json({ message: "Timesheet not found" });
+      }
+
+      if (timesheet.status !== TIMESHEET_STATUS.SUBMITTED) {
+        return res.status(400).json({ message: "Timesheet must be in submitted status" });
+      }
+
+      // Verify this foreman is assigned to this employee
+      const employee = await storage.getUser(timesheet.userId);
+      if (!employee || employee.foremanUserId !== foremanId) {
+        return res.status(403).json({ message: "You are not the assigned foreman for this employee" });
+      }
+
+      const updatedTimesheet = await storage.updateTimesheet(timesheetId, {
+        status: TIMESHEET_STATUS.FOREMAN_APPROVED,
+        foremanApprovedBy: foremanId,
+        foremanApprovedAt: new Date(),
+      } as any);
+
+      await storage.createAuditLog({
+        userId: foremanId,
+        timesheetId,
+        targetUserId: timesheet.userId,
+        action: AUDIT_ACTIONS.TIMESHEET_FOREMAN_APPROVED,
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json(updatedTimesheet);
+    } catch (error) {
+      console.error("Error foreman approving timesheet:", error);
+      res.status(500).json({ message: "Failed to approve timesheet" });
+    }
+  });
+
+  // Foreman rejects a timesheet
+  app.post('/api/foreman/timesheets/:id/reject', isAuthenticated, async (req: any, res) => {
+    try {
+      const timesheetId = req.params.id;
+      const { reason } = req.body;
+      const foremanId = req.user.claims.sub;
+
+      if (!reason) {
+        return res.status(400).json({ message: "Rejection reason is required" });
+      }
+
+      const timesheet = await storage.getTimesheetById(timesheetId);
+      if (!timesheet) {
+        return res.status(404).json({ message: "Timesheet not found" });
+      }
+
+      if (timesheet.status !== TIMESHEET_STATUS.SUBMITTED) {
+        return res.status(400).json({ message: "Timesheet must be in submitted status" });
+      }
+
+      // Verify this foreman is assigned to this employee
+      const employee = await storage.getUser(timesheet.userId);
+      if (!employee || employee.foremanUserId !== foremanId) {
+        return res.status(403).json({ message: "You are not the assigned foreman for this employee" });
+      }
+
+      const updatedTimesheet = await storage.updateTimesheet(timesheetId, {
+        status: TIMESHEET_STATUS.REJECTED,
+        foremanRejectedBy: foremanId,
+        foremanRejectedAt: new Date(),
+        foremanRejectionReason: reason,
+        rejectedBy: foremanId,
+        rejectedAt: new Date(),
+        rejectionReason: reason,
+      } as any);
+
+      await storage.createAuditLog({
+        userId: foremanId,
+        timesheetId,
+        targetUserId: timesheet.userId,
+        action: AUDIT_ACTIONS.TIMESHEET_FOREMAN_REJECTED,
+        details: { reason },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json(updatedTimesheet);
+    } catch (error) {
+      console.error("Error foreman rejecting timesheet:", error);
+      res.status(500).json({ message: "Failed to reject timesheet" });
+    }
+  });
+
+  // ============= ADMIN FLAGS ROUTES =============
+
+  // Get admin flags
+  app.get('/api/admin/flags', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const { status, flagType } = req.query;
+      const flags = await storage.getAdminFlags({ 
+        status: status as string, 
+        flagType: flagType as string 
+      });
+      res.json(flags);
+    } catch (error) {
+      console.error("Error fetching admin flags:", error);
+      res.status(500).json({ message: "Failed to fetch admin flags" });
+    }
+  });
+
+  // Resolve an admin flag
+  app.post('/api/admin/flags/:id/resolve', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const flagId = req.params.id;
+      const actorId = req.user.claims.sub;
+
+      const flag = await storage.resolveAdminFlag(flagId, actorId);
+
+      await storage.createAuditLog({
+        userId: actorId,
+        action: AUDIT_ACTIONS.ADMIN_FLAG_RESOLVED,
+        details: { flagId, flagType: flag.flagType },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json(flag);
+    } catch (error) {
+      console.error("Error resolving admin flag:", error);
+      res.status(500).json({ message: "Failed to resolve admin flag" });
     }
   });
 

@@ -50,9 +50,11 @@ export const users = pgTable("users", {
   employmentType: varchar("employment_type"), // FT / PT / Casual / Apprentice
   payCategory: varchar("pay_category"), // award / custom
   xeroEmployeeId: varchar("xero_employee_id"), // Linked Xero Employee ID
-  xeroLinkedAt: timestamp("xero_linked_at"), // When the Xero link was established
-  xeroLinkedBy: varchar("xero_linked_by"), // Who linked the Xero account (principal only)
+  xeroLinkedAt: timestamp("xero_linked_at"),
+  xeroLinkedBy: varchar("xero_linked_by"),
   productivityEnabled: boolean("productivity_enabled").default(false).notNull(),
+  foremanUserId: varchar("foreman_user_id"),
+  isApprentice: boolean("is_apprentice").default(false).notNull(),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -169,6 +171,14 @@ export const AUDIT_ACTIONS = {
   XERO_PAY_ITEM_UNMAPPED: 'xero_pay_item_unmapped',
   XERO_PAYROLL_EXPORTED: 'xero_payroll_exported',
   XERO_EXPORT_FAILED: 'xero_export_failed',
+  
+  // Foreman approval actions
+  TIMESHEET_FOREMAN_APPROVED: 'timesheet_foreman_approved',
+  TIMESHEET_FOREMAN_REJECTED: 'timesheet_foreman_rejected',
+  
+  // Admin flag actions
+  ADMIN_FLAG_CREATED: 'admin_flag_created',
+  ADMIN_FLAG_RESOLVED: 'admin_flag_resolved',
   
   // Principal override actions
   PRINCIPAL_FORCE_APPROVE: 'principal_force_approve',
@@ -295,7 +305,14 @@ export const timesheets = pgTable("timesheets", {
   submittedUserAgent: text("submitted_user_agent"),
   employeeDeclaration: boolean("employee_declaration").default(false), // "I declare this timesheet is true and correct"
   
-  // Approval tracking
+  // Foreman approval tracking
+  foremanApprovedBy: varchar("foreman_approved_by").references(() => users.id),
+  foremanApprovedAt: timestamp("foreman_approved_at"),
+  foremanRejectedBy: varchar("foreman_rejected_by").references(() => users.id),
+  foremanRejectedAt: timestamp("foreman_rejected_at"),
+  foremanRejectionReason: text("foreman_rejection_reason"),
+  
+  // Admin approval tracking
   approvedBy: varchar("approved_by").references(() => users.id),
   approvedAt: timestamp("approved_at"),
   rejectedBy: varchar("rejected_by").references(() => users.id),
@@ -334,6 +351,7 @@ export const TIMESHEET_STATUS = {
   DRAFT: 'draft',
   SUBMITTED: 'submitted',
   PENDING_APPROVAL: 'pending_approval',
+  FOREMAN_APPROVED: 'foreman_approved',
   APPROVED: 'approved',
   REJECTED: 'rejected',
   PENDING_EDIT_APPROVAL: 'pending_edit_approval',
@@ -355,12 +373,14 @@ export type JobEntry = z.infer<typeof jobEntrySchema>;
 export const dailyEntrySchema = z.object({
   start: z.string().optional(),
   finish: z.string().optional(),
-  lunchBreak: z.number().optional(), // Lunch break in minutes (unpaid)
+  lunchBreak: z.number().optional(),
   hours: z.number().optional(),
-  jobs: z.array(jobEntrySchema).optional(), // Multiple jobs per day
+  jobs: z.array(jobEntrySchema).optional(),
   comments: z.string().optional(),
-  totalKilometers: z.number().optional(), // Total km for the day
+  totalKilometers: z.number().optional(),
   leaveType: z.enum(['none', 'sick', 'annual', 'personal', 'rdo', 'other']).optional(),
+  headSupervisorUserId: z.string().optional(),
+  headSupervisorName: z.string().optional(),
 });
 
 export type DailyEntry = z.infer<typeof dailyEntrySchema>;
@@ -492,6 +512,32 @@ export const COMPLIANCE_RULE_TYPES = {
 } as const;
 
 export type ComplianceRuleType = typeof COMPLIANCE_RULE_TYPES[keyof typeof COMPLIANCE_RULE_TYPES];
+
+// Admin Flags - tracks issues requiring admin attention
+export const adminFlags = pgTable("admin_flags", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  flagType: varchar("flag_type").notNull(),
+  timesheetId: varchar("timesheet_id").references(() => timesheets.id),
+  userId: varchar("user_id").references(() => users.id),
+  targetUserId: varchar("target_user_id").references(() => users.id),
+  details: jsonb("details"),
+  status: varchar("status").default("open").notNull(),
+  resolvedBy: varchar("resolved_by").references(() => users.id),
+  resolvedAt: timestamp("resolved_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export type AdminFlag = typeof adminFlags.$inferSelect;
+export type InsertAdminFlag = typeof adminFlags.$inferInsert;
+
+export const ADMIN_FLAG_TYPES = {
+  MISSING_FOREMAN_CONFIG: 'missing_foreman_config',
+  APPRENTICE_SUPERVISOR_MISSING: 'apprentice_supervisor_missing',
+  APPRENTICE_HOURS_MISMATCH: 'apprentice_hours_mismatch',
+  APPRENTICE_SUPERVISOR_NOT_FOUND: 'apprentice_supervisor_not_found',
+} as const;
+
+export type AdminFlagType = typeof ADMIN_FLAG_TYPES[keyof typeof ADMIN_FLAG_TYPES];
 
 // Reminder Logs - tracks sent reminders to prevent duplicates
 export const reminderLogs = pgTable("reminder_logs", {

@@ -36,6 +36,7 @@ Preferred communication style: Simple, everyday language.
 **Routing**: Wouter for lightweight client-side routing with the following routes:
 - `/` - Landing page (unauthenticated) or Timesheet page (authenticated)
 - `/history` - Employee timesheet history with employment summary
+- `/foreman` - Foreman Inbox (timesheet review for assigned employees)
 - `/admin` - Admin Dashboard (admin/principal only)
 - `/principal` - Principal Admin Console (principal only)
 

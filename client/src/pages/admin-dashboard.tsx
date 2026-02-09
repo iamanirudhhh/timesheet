@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { 
   CheckCircle, 
   XCircle, 
@@ -31,7 +32,10 @@ import {
   Search,
   Plus,
   Edit,
-  ToggleLeft
+  ToggleLeft,
+  Flag,
+  HardHat,
+  GraduationCap,
 } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Link } from "wouter";
@@ -47,6 +51,7 @@ const STATUS_BADGES: Record<string, { variant: "default" | "secondary" | "destru
   draft: { variant: "secondary", label: "Draft" },
   submitted: { variant: "default", label: "Pending Approval" },
   pending_approval: { variant: "default", label: "Pending Approval" },
+  foreman_approved: { variant: "default", label: "Foreman Approved" },
   approved: { variant: "outline", label: "Approved" },
   rejected: { variant: "destructive", label: "Rejected" },
   pending_edit_approval: { variant: "secondary", label: "Edit Pending" },
@@ -88,6 +93,49 @@ export default function AdminDashboard() {
 
   const { data: allJobs = [], isLoading: jobsLoading } = useQuery<Job[]>({
     queryKey: ["/api/admin/jobs"],
+  });
+
+  const { data: adminFlags = [] } = useQuery<any[]>({
+    queryKey: ["/api/admin/flags"],
+  });
+
+  const assignForemanMutation = useMutation({
+    mutationFn: async ({ userId, foremanUserId }: { userId: string; foremanUserId: string | null }) => {
+      return apiRequest("PATCH", `/api/admin/users/${userId}/foreman`, { foremanUserId });
+    },
+    onSuccess: () => {
+      toast({ title: "Foreman Updated", description: "Employee's foreman assignment has been updated." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/users"] });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to update foreman assignment.", variant: "destructive" });
+    },
+  });
+
+  const toggleApprenticeMutation = useMutation({
+    mutationFn: async ({ userId, isApprentice }: { userId: string; isApprentice: boolean }) => {
+      return apiRequest("PATCH", `/api/admin/users/${userId}/apprentice`, { isApprentice });
+    },
+    onSuccess: () => {
+      toast({ title: "Updated", description: "Apprentice status updated." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/users"] });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to update apprentice status.", variant: "destructive" });
+    },
+  });
+
+  const resolveFlagMutation = useMutation({
+    mutationFn: async (flagId: string) => {
+      return apiRequest("POST", `/api/admin/flags/${flagId}/resolve`);
+    },
+    onSuccess: () => {
+      toast({ title: "Flag Resolved", description: "The admin flag has been resolved." });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/flags"] });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to resolve flag.", variant: "destructive" });
+    },
   });
 
   const { data: workforceSummary } = useQuery<{
@@ -447,6 +495,11 @@ export default function AdminDashboard() {
             </TabsTrigger>
             <TabsTrigger value="jobs" data-testid="tab-jobs">
               Jobs ({allJobs.length})
+            </TabsTrigger>
+            <TabsTrigger value="flags" data-testid="tab-flags">
+              Flags {adminFlags.filter((f: any) => f.status === 'open').length > 0 && (
+                <Badge variant="destructive" className="ml-1">{adminFlags.filter((f: any) => f.status === 'open').length}</Badge>
+              )}
             </TabsTrigger>
           </TabsList>
 
@@ -818,30 +871,85 @@ export default function AdminDashboard() {
                           <TableHead>Name</TableHead>
                           <TableHead>Email</TableHead>
                           <TableHead>Role</TableHead>
+                          <TableHead>Foreman</TableHead>
+                          <TableHead>Apprentice</TableHead>
                           <TableHead>Status</TableHead>
-                          <TableHead>Member Since</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {allUsers.map((u) => (
-                          <TableRow key={u.id} data-testid={`row-user-${u.id}`}>
-                            <TableCell className="font-medium">
-                              {u.firstName} {u.lastName}
-                            </TableCell>
-                            <TableCell>{u.email}</TableCell>
-                            <TableCell>
-                              <Badge variant={u.role === 2 ? "default" : u.role === 1 ? "secondary" : "outline"}>
-                                {USER_ROLE_LABELS[u.role || 0]}
-                              </Badge>
-                            </TableCell>
-                            <TableCell>
-                              <Badge variant={u.isActive ? "outline" : "destructive"}>
-                                {u.isActive ? "Active" : "Disabled"}
-                              </Badge>
-                            </TableCell>
-                            <TableCell>{formatDate(u.createdAt)}</TableCell>
-                          </TableRow>
-                        ))}
+                        {allUsers.map((u) => {
+                          const foreman = u.foremanUserId ? allUsers.find(f => f.id === u.foremanUserId) : null;
+                          const possibleForemen = allUsers.filter(f => f.id !== u.id && f.isActive && (f.role === 1 || f.role === 2 || f.id !== u.id));
+                          return (
+                            <TableRow key={u.id} data-testid={`row-user-${u.id}`}>
+                              <TableCell className="font-medium">
+                                {u.firstName} {u.lastName}
+                              </TableCell>
+                              <TableCell>{u.email}</TableCell>
+                              <TableCell>
+                                <Badge variant={u.role === 2 ? "default" : u.role === 1 ? "secondary" : "outline"}>
+                                  {USER_ROLE_LABELS[u.role || 0]}
+                                </Badge>
+                              </TableCell>
+                              <TableCell>
+                                {u.role === 0 ? (
+                                  <Select
+                                    value={u.foremanUserId || "none"}
+                                    onValueChange={(val) => {
+                                      assignForemanMutation.mutate({
+                                        userId: u.id,
+                                        foremanUserId: val === "none" ? null : val,
+                                      });
+                                    }}
+                                  >
+                                    <SelectTrigger className="w-[140px]" data-testid={`select-foreman-${u.id}`}>
+                                      <SelectValue placeholder="None" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="none">None</SelectItem>
+                                      {possibleForemen.map(f => (
+                                        <SelectItem key={f.id} value={f.id}>
+                                          {f.firstName} {f.lastName}
+                                        </SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                ) : (
+                                  <span className="text-muted-foreground">-</span>
+                                )}
+                              </TableCell>
+                              <TableCell>
+                                {u.role === 0 ? (
+                                  <div className="flex items-center gap-2">
+                                    <Checkbox
+                                      checked={!!u.isApprentice}
+                                      onCheckedChange={(checked) => {
+                                        toggleApprenticeMutation.mutate({
+                                          userId: u.id,
+                                          isApprentice: !!checked,
+                                        });
+                                      }}
+                                      data-testid={`checkbox-apprentice-${u.id}`}
+                                    />
+                                    {u.isApprentice && (
+                                      <Badge variant="secondary">
+                                        <GraduationCap className="w-3 h-3 mr-1" />
+                                        Apprentice
+                                      </Badge>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-muted-foreground">-</span>
+                                )}
+                              </TableCell>
+                              <TableCell>
+                                <Badge variant={u.isActive ? "outline" : "destructive"}>
+                                  {u.isActive ? "Active" : "Disabled"}
+                                </Badge>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
                       </TableBody>
                     </Table>
                   </div>
@@ -944,6 +1052,75 @@ export default function AdminDashboard() {
                         ))}
                       </TableBody>
                     </Table>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="flags" className="mt-4">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Flag className="w-5 h-5" />
+                  Admin Flags
+                </CardTitle>
+                <CardDescription>Issues requiring attention</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {adminFlags.length === 0 ? (
+                  <p className="text-center py-8 text-muted-foreground" data-testid="text-no-flags">
+                    No flags to display
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {adminFlags.map((flag: any) => (
+                      <Card key={flag.id} data-testid={`card-flag-${flag.id}`}>
+                        <CardContent className="pt-4">
+                          <div className="flex items-start justify-between gap-3 flex-wrap">
+                            <div className="flex items-start gap-3">
+                              <div className="p-2 rounded-md bg-muted mt-0.5">
+                                {flag.flagType === 'MISSING_FOREMAN_CONFIG' ? (
+                                  <HardHat className="w-4 h-4 text-muted-foreground" />
+                                ) : flag.flagType === 'APPRENTICE_HOURS_MISMATCH' ? (
+                                  <AlertTriangle className="w-4 h-4 text-muted-foreground" />
+                                ) : (
+                                  <AlertCircle className="w-4 h-4 text-muted-foreground" />
+                                )}
+                              </div>
+                              <div>
+                                <p className="font-medium text-sm">
+                                  {flag.flagType?.replace(/_/g, ' ')}
+                                </p>
+                                <p className="text-sm text-muted-foreground mt-1">
+                                  {flag.details?.message || JSON.stringify(flag.details)}
+                                </p>
+                                <p className="text-xs text-muted-foreground mt-1">
+                                  {formatDate(flag.createdAt)}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Badge variant={flag.status === 'open' ? "destructive" : "outline"}>
+                                {flag.status}
+                              </Badge>
+                              {flag.status === 'open' && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => resolveFlagMutation.mutate(flag.id)}
+                                  disabled={resolveFlagMutation.isPending}
+                                  data-testid={`button-resolve-flag-${flag.id}`}
+                                >
+                                  <CheckCircle className="w-4 h-4 mr-1" />
+                                  Resolve
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
                   </div>
                 )}
               </CardContent>
