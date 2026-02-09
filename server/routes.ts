@@ -149,6 +149,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post('/api/timesheets/draft', isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
+
+      // Validate weekEnding is a Sunday
+      if (req.body.weekEnding) {
+        const weDate = new Date(req.body.weekEnding + 'T00:00:00');
+        if (weDate.getDay() !== 0) {
+          return res.status(400).json({ error: 'Week ending date must be a Sunday.' });
+        }
+      }
       
       // Normalize daily entries and recalculate totals
       const normalizedDays: Record<string, any> = {};
@@ -190,6 +198,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post('/api/timesheets/submit', isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
+
+      // Validate weekEnding is a Sunday
+      if (req.body.weekEnding) {
+        const weDate = new Date(req.body.weekEnding + 'T00:00:00');
+        if (weDate.getDay() !== 0) {
+          return res.status(400).json({ error: 'Week ending date must be a Sunday.' });
+        }
+      }
 
       // Idempotency guard: prevent rapid double-click submissions
       const lockKey = `${userId}:${req.body.weekEnding}`;

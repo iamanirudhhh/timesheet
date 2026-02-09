@@ -60,7 +60,10 @@ const dailyEntrySchema = z.object({
 
 const timesheetFormSchema = z.object({
   employeeName: z.string().min(1, "Name is required"),
-  weekEnding: z.string().min(1, "Week ending date is required"),
+  weekEnding: z.string().min(1, "Week ending date is required").refine((val) => {
+    const d = new Date(val + 'T00:00:00');
+    return d.getDay() === 0;
+  }, "Week ending date must be a Sunday"),
   monday: dailyEntrySchema.optional(),
   tuesday: dailyEntrySchema.optional(),
   wednesday: dailyEntrySchema.optional(),
@@ -841,10 +844,31 @@ export default function TimesheetPage() {
                     name="weekEnding"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Week Ending</FormLabel>
+                        <FormLabel>Week Ending (Sunday)</FormLabel>
                         <FormControl>
-                          <Input type="date" {...field} data-testid="input-week-ending" />
+                          <Input
+                            type="date"
+                            {...field}
+                            data-testid="input-week-ending"
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val) {
+                                const d = new Date(val + 'T00:00:00');
+                                if (d.getDay() !== 0) {
+                                  const diff = 7 - d.getDay();
+                                  d.setDate(d.getDate() + diff);
+                                  const yyyy = d.getFullYear();
+                                  const mm = String(d.getMonth() + 1).padStart(2, '0');
+                                  const dd = String(d.getDate()).padStart(2, '0');
+                                  field.onChange(`${yyyy}-${mm}-${dd}`);
+                                  return;
+                                }
+                              }
+                              field.onChange(val);
+                            }}
+                          />
                         </FormControl>
+                        <p className="text-xs text-muted-foreground">Date will snap to the nearest Sunday</p>
                         <FormMessage />
                       </FormItem>
                     )}
