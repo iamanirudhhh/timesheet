@@ -72,6 +72,7 @@ const PERMISSION_LABELS: Record<string, string> = {
   view_overtime_totals: "View Overtime Totals",
   view_attendance_summaries: "View Attendance Summaries",
   view_all_timesheets: "View All Timesheets",
+  view_user_files: "View User Files",
 };
 
 const ACTION_LABELS: Record<string, string> = {
@@ -837,7 +838,13 @@ export default function PrincipalDashboard() {
               <p className="text-xs text-muted-foreground">Prestige Plumbing & Drains</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Link href="/user-files">
+              <Button variant="outline" size="sm" data-testid="button-user-files">
+                <FileText className="w-4 h-4 mr-1" />
+                User Files
+              </Button>
+            </Link>
             <Badge variant="default" data-testid="badge-user-role">
               Principal Admin
             </Badge>

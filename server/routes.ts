@@ -188,13 +188,39 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const userId = req.user.claims.sub;
       
-      // Validate employee declaration - must be true to submit
       if (req.body.employeeDeclaration !== true) {
         return res.status(400).json({ 
           error: 'Employee declaration is required. You must confirm that the information provided is true and accurate before submitting.' 
         });
       }
-      
+
+      if (!req.body.employeeSignature || !req.body.employeeSignature.trim()) {
+        return res.status(400).json({ error: 'Employee signature is required before submitting.' });
+      }
+
+      if (!req.body.signatureDate) {
+        return res.status(400).json({ error: 'Signature date is required before submitting.' });
+      }
+
+      for (const day of DAYS) {
+        const entry = req.body[day];
+        if (!entry) continue;
+        const hasHours = parseFloat(String(entry.hours || 0)) > 0;
+        const hasStart = entry.start && String(entry.start).trim().length > 0;
+        const isLeaveOnly = entry.leaveType && entry.leaveType !== 'none' && !hasHours && !hasStart;
+        if (isLeaveOnly) continue;
+        if (!hasHours && !hasStart) continue;
+        const jobs = entry.jobs || [];
+        if (jobs.length === 0) {
+          return res.status(400).json({ error: `Job location is required for ${day}. Please add at least one job with a location.` });
+        }
+        for (let i = 0; i < jobs.length; i++) {
+          if (!jobs[i].location || !String(jobs[i].location).trim()) {
+            return res.status(400).json({ error: `Job location is required for ${day}, Job ${i + 1}.` });
+          }
+        }
+      }
+
       // Normalize daily entries and recalculate totals
       const normalizedDays: Record<string, any> = {};
       let totalKilometersFromDays = 0;
@@ -217,6 +243,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         submittedIpAddress: getClientIp(req),
         submittedUserAgent: req.headers['user-agent'],
         employeeDeclaration: req.body.employeeDeclaration === true,
+        signedByUserId: userId,
+        signedAt: new Date(),
         totalHours: toNumberOrNull(req.body.totalHours),
         overtimeR1: toNumberOrNull(req.body.overtimeR1),
         overtimeR2: toNumberOrNull(req.body.overtimeR2),
@@ -829,6 +857,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ============= PERMISSION ROUTES =============
+
+  app.get('/api/users/:id/file', isAuthenticated, hasPermission(PERMISSION_KEYS.VIEW_USER_FILES), async (req: any, res) => {
+    try {
+      const targetUserId = req.params.id;
+      const targetUser = await storage.getUser(targetUserId);
+      if (!targetUser) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      const timesheets = await storage.getTimesheetsByUser(targetUserId);
+      const auditLogs = await storage.getAuditLogs({ userId: targetUserId, limit: 200 });
+      const permissions = await storage.getUserPermissions(targetUserId);
+
+      res.json({
+        user: targetUser,
+        timesheets,
+        auditLogs,
+        permissions,
+      });
+    } catch (error) {
+      console.error("Error fetching user file:", error);
+      res.status(500).json({ message: "Failed to fetch user file" });
+    }
+  });
 
   // Get user permissions (admin can view all, users can view own)
   app.get('/api/users/:id/permissions', isAuthenticated, async (req: any, res) => {

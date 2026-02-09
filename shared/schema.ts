@@ -108,6 +108,9 @@ export const PERMISSION_KEYS = {
   VIEW_OVERTIME_TOTALS: 'view_overtime_totals',
   VIEW_ATTENDANCE_SUMMARIES: 'view_attendance_summaries',
   VIEW_ALL_TIMESHEETS: 'view_all_timesheets',
+  
+  // User Files
+  VIEW_USER_FILES: 'view_user_files',
 } as const;
 
 export type PermissionKey = typeof PERMISSION_KEYS[keyof typeof PERMISSION_KEYS];
@@ -289,6 +292,8 @@ export const timesheets = pgTable("timesheets", {
   employeeSignature: text("employee_signature"),
   foremanSignature: text("foreman_signature"),
   signatureDate: date("signature_date"),
+  signedByUserId: varchar("signed_by_user_id").references(() => users.id),
+  signedAt: timestamp("signed_at"),
   
   // Comments
   comments: text("comments"),

@@ -11,6 +11,7 @@ import AdminDashboard from "@/pages/admin-dashboard";
 import PrincipalDashboard from "@/pages/principal-dashboard";
 import HistoryPage from "@/pages/history";
 import ForemanInbox from "@/pages/foreman-inbox";
+import UserFilePage from "@/pages/user-file";
 import { USER_ROLES } from "@shared/schema";
 
 function AdminRoute() {
@@ -41,6 +42,20 @@ function PrincipalRoute() {
   return <PrincipalDashboard />;
 }
 
+function UserFileRoute() {
+  const { user, isLoading, isAuthenticated } = useAuth();
+  
+  if (isLoading) {
+    return <div className="flex items-center justify-center min-h-screen">Loading...</div>;
+  }
+  
+  if (!isAuthenticated || !user || (user.role !== USER_ROLES.PRINCIPAL && user.role !== USER_ROLES.ADMIN)) {
+    return <Redirect to="/" />;
+  }
+  
+  return <UserFilePage />;
+}
+
 function Router() {
   const { isAuthenticated, isLoading } = useAuth();
 
@@ -55,6 +70,7 @@ function Router() {
           <Route path="/foreman" component={ForemanInbox} />
           <Route path="/admin" component={AdminRoute} />
           <Route path="/principal" component={PrincipalRoute} />
+          <Route path="/user-files" component={UserFileRoute} />
         </>
       )}
       <Route component={NotFound} />

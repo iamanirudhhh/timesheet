@@ -188,7 +188,7 @@ export default function TimesheetPage() {
   const [showSettings, setShowSettings] = useState(false);
   const [dismissedReminders, setDismissedReminders] = useState<Set<string>>(new Set());
   const [jobSuggestions, setJobSuggestions] = useState<Record<string, Job[]>>({});
-  const [currentStep, setCurrentStep] = useState(WIZARD_STEPS.HEADER);
+  const [currentStep, setCurrentStep] = useState<number>(WIZARD_STEPS.HEADER);
   const [showConfirmSubmit, setShowConfirmSubmit] = useState(false);
 
   const handleAddressLookup = async (day: string, jobIndex: number, address: string) => {
@@ -486,6 +486,47 @@ export default function TimesheetPage() {
     return !!(name && name.trim() && week);
   };
 
+  const dayPassesLocationCheck = (day: string): boolean => {
+    const entry = watchedValues[day as typeof DAYS[number]];
+    if (!entry) return true;
+    const hasHours = (entry.hours || 0) > 0;
+    const hasStart = entry.start && entry.start.trim().length > 0;
+    const hasLeave = entry.leaveType && entry.leaveType !== 'none';
+    if (hasLeave && !hasHours && !hasStart) return true;
+    if (!hasHours && !hasStart) return true;
+    const jobs = entry.jobs || [];
+    if (jobs.length === 0) return false;
+    return jobs.every((j: any) => j.location && j.location.trim().length > 0);
+  };
+
+  const getDayLocationErrors = (day: string): string[] => {
+    const entry = watchedValues[day as typeof DAYS[number]];
+    if (!entry) return [];
+    const hasHours = (entry.hours || 0) > 0;
+    const hasStart = entry.start && entry.start.trim().length > 0;
+    const hasLeave = entry.leaveType && entry.leaveType !== 'none';
+    if (hasLeave && !hasHours && !hasStart) return [];
+    if (!hasHours && !hasStart) return [];
+    const jobs = entry.jobs || [];
+    if (jobs.length === 0) return ["At least one job with a location is required when hours are entered."];
+    const missing = jobs
+      .map((j: any, i: number) => (!j.location || !j.location.trim()) ? `Job ${i + 1}` : null)
+      .filter(Boolean);
+    if (missing.length > 0) return [`Job location is required to continue. Missing: ${missing.join(', ')}`];
+    return [];
+  };
+
+  const currentDayHasLocationError = (() => {
+    if (currentStep >= WIZARD_STEPS.MONDAY && currentStep <= WIZARD_STEPS.SUNDAY) {
+      const dayKey = DAYS[currentStep - 1];
+      return dayHasData(dayKey) && !dayPassesLocationCheck(dayKey);
+    }
+    if (currentStep === WIZARD_STEPS.HEADER) {
+      return !headerComplete();
+    }
+    return false;
+  })();
+
   const handleNext = () => {
     if (currentStep === WIZARD_STEPS.HEADER) {
       if (!headerComplete()) {
@@ -495,6 +536,15 @@ export default function TimesheetPage() {
         } else {
           toast({ title: "Required", description: "Please select the week ending date.", variant: "destructive" });
         }
+        return;
+      }
+    }
+
+    if (currentStep >= WIZARD_STEPS.MONDAY && currentStep <= WIZARD_STEPS.SUNDAY) {
+      const dayKey = DAYS[currentStep - 1];
+      if (dayHasData(dayKey) && !dayPassesLocationCheck(dayKey)) {
+        const errors = getDayLocationErrors(dayKey);
+        toast({ title: "Job Location Required", description: errors[0] || "Job location is required to continue.", variant: "destructive" });
         return;
       }
     }
@@ -657,7 +707,7 @@ export default function TimesheetPage() {
                         variant="ghost"
                         size="icon"
                         onClick={() => {
-                          setDismissedReminders(prev => new Set([...prev, reminder.message]));
+                          setDismissedReminders(prev => { const next = new Set(prev); next.add(reminder.message); return next; });
                         }}
                         data-testid={`button-dismiss-reminder-${index}`}
                       >
@@ -782,6 +832,7 @@ export default function TimesheetPage() {
                 setJobSuggestions={setJobSuggestions}
                 handleAddressLookup={handleAddressLookup}
                 handleCalculateDistance={handleCalculateDistance}
+                dayHasData={dayHasData}
               />
             )}
 
@@ -830,7 +881,12 @@ export default function TimesheetPage() {
                   <Button
                     type="button"
                     onClick={() => setShowConfirmSubmit(true)}
-                    disabled={submitMutation.isPending || !form.watch('employeeDeclaration')}
+                    disabled={
+                      submitMutation.isPending || 
+                      !form.watch('employeeDeclaration') || 
+                      !form.watch('employeeSignature')?.trim() || 
+                      !form.watch('signatureDate')
+                    }
                     data-testid="button-submit-week"
                   >
                     <Send className="w-4 h-4 mr-1" />
@@ -840,6 +896,7 @@ export default function TimesheetPage() {
                   <Button
                     type="button"
                     onClick={handleNext}
+                    disabled={currentDayHasLocationError}
                     data-testid="button-review"
                   >
                     Review & Submit
@@ -849,6 +906,7 @@ export default function TimesheetPage() {
                   <Button
                     type="button"
                     onClick={handleNext}
+                    disabled={currentDayHasLocationError}
                     data-testid="button-next"
                   >
                     Next
@@ -873,6 +931,7 @@ function DailyStep({
   setJobSuggestions,
   handleAddressLookup,
   handleCalculateDistance,
+  dayHasData,
 }: {
   day: typeof DAYS[number];
   dateLabel: string;
@@ -882,6 +941,7 @@ function DailyStep({
   setJobSuggestions: (fn: (prev: Record<string, Job[]>) => Record<string, Job[]>) => void;
   handleAddressLookup: (day: string, jobIndex: number, address: string) => void;
   handleCalculateDistance: (day: typeof DAYS[number], jobIndex: number) => void;
+  dayHasData: (day: string) => boolean;
 }) {
   const dayEntry = watchedValues[day];
   const hours = dayEntry?.hours || 0;
@@ -1108,7 +1168,9 @@ function DailyStep({
                 </div>
               </div>
               <div>
-                <label className="text-xs font-medium">Location</label>
+                <label className="text-xs font-medium flex items-center gap-1">
+                  Location <span className="text-destructive">*</span>
+                </label>
                 <div className="flex gap-1">
                   <Input
                     value={job?.location || ''}
@@ -1118,7 +1180,8 @@ function DailyStep({
                       form.setValue(`${day}.jobs`, jobs);
                     }}
                     onBlur={(e) => handleAddressLookup(day, jobIndex, e.target.value)}
-                    placeholder="Address or location"
+                    placeholder="Address or location (required)"
+                    className={cn(!job?.location?.trim() && dayHasData(day) && "border-destructive")}
                     data-testid={`input-location-${day}-${jobIndex}`}
                   />
                   {job?.location && (
@@ -1158,6 +1221,11 @@ function DailyStep({
                       ))}
                     </select>
                   </div>
+                )}
+                {!job?.location?.trim() && dayHasData(day) && (
+                  <p className="text-xs text-destructive mt-1" data-testid={`error-location-${day}-${jobIndex}`}>
+                    Job location is required to continue.
+                  </p>
                 )}
               </div>
             </div>
@@ -1522,6 +1590,7 @@ function ReviewStep({
       <Card>
         <CardHeader>
           <CardTitle>Signatures</CardTitle>
+          <CardDescription>Employee signature and date are required before submitting</CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -1534,11 +1603,16 @@ function ReviewStep({
                     <SignaturePad
                       value={field.value}
                       onChange={field.onChange}
-                      label="Employee Signature"
-                      placeholder="Sign here..."
+                      label="Employee Signature *"
+                      placeholder="Sign here (required)..."
                       data-testid="input-employee-signature"
                     />
                   </FormControl>
+                  {!field.value?.trim() && (
+                    <p className="text-xs text-destructive" data-testid="error-employee-signature">
+                      Employee signature is required to submit.
+                    </p>
+                  )}
                 </FormItem>
               )}
             />
@@ -1565,10 +1639,20 @@ function ReviewStep({
             name="signatureDate"
             render={({ field }) => (
               <FormItem className="md:w-1/2">
-                <FormLabel>Date</FormLabel>
+                <FormLabel>Date <span className="text-destructive">*</span></FormLabel>
                 <FormControl>
-                  <Input type="date" {...field} data-testid="input-signature-date" />
+                  <Input 
+                    type="date" 
+                    {...field} 
+                    className={cn(!field.value && "border-destructive")}
+                    data-testid="input-signature-date" 
+                  />
                 </FormControl>
+                {!field.value && (
+                  <p className="text-xs text-destructive" data-testid="error-signature-date">
+                    Signature date is required to submit.
+                  </p>
+                )}
               </FormItem>
             )}
           />

@@ -1,0 +1,184 @@
+Epic 1 — Wizard Gating: Job Location Required Before “Next”
+
+Story 1.1 — Add Job Location Field to Timesheet Wizard
+
+Goal: User must enter Job Location before progressing.
+
+Tasks
+	•	Add Job Location input to the wizard (per-day page or week header—match your current layout).
+	•	Store Job Location on the timesheet record.
+
+Acceptance Criteria
+	•	Job Location field is visible in the wizard.
+	•	Job Location persists (refresh/back/return loads saved value).
+
+⸻
+
+Story 1.2 — Block “Next” Until Job Location is Filled
+
+Goal: User cannot proceed without job location.
+
+Tasks
+	•	Disable Next button until Job Location is valid.
+	•	Add inline error state/message if user attempts to proceed without it.
+
+Acceptance Criteria
+	•	If Job Location is blank, Next is disabled.
+	•	If user attempts to bypass via URL/API, server rejects the action with a clear error.
+	•	Error message displayed: “Job location is required to continue.”
+
+⸻
+
+Epic 2 — Submission Gate: Signature + Date Required Before Submit for Approval
+
+Story 2.1 — Add Signature + Date Fields
+
+Goal: User must sign and date before submission.
+
+Tasks
+	•	Add signature capture (typed full name or draw pad—match your chosen method).
+	•	Add Signature Date field (date picker or controlled date input).
+	•	Save signature + date against the timesheet submission record.
+
+Acceptance Criteria
+	•	Signature field exists and is captured to the database.
+	•	Date field exists and is captured to the database.
+
+⸻
+
+Story 2.2 — Block “Submit for Approval” Until Signed + Dated
+
+Goal: Cannot submit without both fields.
+
+Tasks
+	•	Disable Submit for Approval button until signature + date are completed.
+	•	Add server-side validation to block submission if either is missing.
+
+Acceptance Criteria
+	•	Submit button remains disabled until both signature and date are present.
+	•	Server rejects submission if signature/date are missing even if UI is bypassed.
+	•	User sees a clear validation message on failure.
+
+⸻
+
+Story 2.3 — Lock Signature + Date After Submit
+
+Goal: Signed submission becomes an audit record.
+
+Tasks
+	•	After submit, set signature/date to read-only (or lock entire timesheet if that’s your flow).
+	•	Store audit fields: signedByUserId, signedAt timestamp.
+
+Acceptance Criteria
+	•	After submission, signature/date cannot be changed by the employee.
+	•	Signed timestamp + user reference exists in the record.
+
+⸻
+
+Epic 3 — Per-User File: Principal-Only Visibility
+
+Story 3.1 — Create “User File” Data View (Everything the User Has Done)
+
+Goal: Each user has a consolidated record.
+
+Tasks
+	•	Define and display: timesheets created, daily entries, submissions, approvals, edits/audit history.
+	•	Build “User File” page layout (principal view).
+
+Acceptance Criteria
+	•	Principal can open a user and view a complete history of their actions/records.
+	•	Records are filterable/searchable by date range and status (basic filters OK).
+
+⸻
+
+Story 3.2 — Restrict User File Access to Principal Only
+
+Goal: Only principal user can view user files.
+
+Tasks
+	•	Protect route(s) for User File pages.
+	•	Enforce backend permission checks (not just UI hiding).
+
+Acceptance Criteria
+	•	Employee cannot access any user file page (gets 403/unauthorised screen).
+	•	Admin cannot access unless permission is explicitly granted by Principal Admin (Epic 4).
+	•	Principal user can access all user files.
+
+⸻
+
+Epic 4 — Permissions System: Principal Admin Allocates Permissions Only
+
+Story 4.1 — Create Permission Set for the App
+
+Goal: Permissions exist as toggles and can be applied to users.
+
+Tasks
+	•	Create permission catalogue (examples you requested):
+	•	VIEW_USER_FILES
+	•	VIEW_ALL_TIMESHEETS
+	•	APPROVE_TIMESHEETS
+	•	EDIT_TIMESHEETS
+	•	MANAGE_USERS
+	•	ASSIGN_PERMISSIONS (Principal Admin only)
+	•	Store permissions per user.
+
+Acceptance Criteria
+	•	Permissions exist in the database and can be assigned per user.
+	•	Permission checks can be enforced on protected routes.
+
+⸻
+
+Story 4.2 — Principal Admin Permission Manager UI
+
+Goal: Principal Admin can allocate permissions to users.
+
+Tasks
+	•	Build a permissions management screen:
+	•	Select user
+	•	Toggle permissions
+	•	Save
+	•	Log permission changes (who changed what and when).
+
+Acceptance Criteria
+	•	Only Principal Admin can access this screen.
+	•	Permission changes persist correctly.
+	•	Permission change is recorded in an audit log.
+
+⸻
+
+Story 4.3 — Enforce “Principal Admin Only” for Permission Allocation
+
+Goal: No other role can grant permissions.
+
+Tasks
+	•	Add middleware/guard: only Principal Admin can change permissions.
+	•	Validate server-side (API rejects non-principal attempts).
+
+Acceptance Criteria
+	•	Admin users cannot grant permissions.
+	•	Employees cannot grant permissions.
+	•	Attempts by non-Principal Admin return a denied response and do not write changes.
+
+⸻
+
+Epic 5 — Testing & Commissioning (Minimum for These Features)
+
+Story 5.1 — Wizard Gating Tests
+
+Acceptance Criteria
+	•	Cannot press Next without Job Location.
+	•	Job Location persists when navigating back/forward and on refresh.
+
+Story 5.2 — Signature/Date Submission Tests
+
+Acceptance Criteria
+	•	Cannot submit without signature + date.
+	•	Server rejects missing signature/date if UI is bypassed.
+
+Story 5.3 — Security/Permissions Tests
+
+Acceptance Criteria
+	•	Employee attempting to access User File → denied.
+	•	Admin without VIEW_USER_FILES → denied.
+	•	Principal user → allowed.
+	•	Non-Principal Admin attempting to change permissions → denied + no changes.
