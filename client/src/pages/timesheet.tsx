@@ -14,8 +14,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
-import { Settings, LogOut, Save, Send, Calendar, Plus, Trash2, MapPin, Shield, Crown, History, AlertTriangle, Bell, X, ExternalLink, ChevronDown, HardHat } from "lucide-react";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Progress } from "@/components/ui/progress";
+import { Settings, LogOut, Save, Send, Calendar, Plus, Trash2, MapPin, Shield, Crown, History, AlertTriangle, Bell, X, ExternalLink, ChevronLeft, ChevronRight, Check, HardHat, Clock, CheckCircle2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Link } from "wouter";
@@ -24,7 +24,6 @@ import { SignaturePad } from "@/components/signature-pad";
 import { FileAttachments, type Attachment } from "@/components/file-attachments";
 import type { DailyEntry, Job } from "@shared/schema";
 
-// Helper to safely convert to number or undefined
 const toNumberOrUndefined = (val: any): number | undefined => {
   if (val === '' || val === null || val === undefined) return undefined;
   const num = typeof val === 'string' ? parseFloat(val) : Number(val);
@@ -48,7 +47,6 @@ const dailyEntrySchema = z.object({
   leaveType: z.enum(['none', 'sick', 'annual', 'personal', 'rdo', 'other']).optional(),
 }).refine(
   (data) => {
-    // If leave type is 'other', comments are required
     if (data.leaveType === 'other') {
       return data.comments && data.comments.trim().length > 0;
     }
@@ -94,7 +92,7 @@ const timesheetFormSchema = z.object({
 type TimesheetFormValues = z.infer<typeof timesheetFormSchema>;
 
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
-const DAY_LABELS = {
+const DAY_LABELS: Record<string, string> = {
   monday: 'Monday',
   tuesday: 'Tuesday',
   wednesday: 'Wednesday',
@@ -133,22 +131,18 @@ const LEAVE_TYPES = [
   { value: 'other', label: 'Other' },
 ];
 
+const LONG_SHIFT_THRESHOLD = 12;
+
 function calculateHours(start: string, finish: string, lunchBreak?: number): number {
   if (!start || !finish) return 0;
-  
   const [startHour, startMin] = start.split(':').map(Number);
   const [finishHour, finishMin] = finish.split(':').map(Number);
-  
   const startMinutes = startHour * 60 + startMin;
   const finishMinutes = finishHour * 60 + finishMin;
-  
   const diff = finishMinutes - startMinutes;
   const hoursWorked = diff / 60;
-  
-  // Subtract lunch break (in minutes, converted to hours)
   const lunchHours = (lunchBreak || 0) / 60;
   const netHours = hoursWorked - lunchHours;
-  
   return Math.round(Math.max(0, netHours) * 100) / 100;
 }
 
@@ -168,13 +162,34 @@ type RemindersData = {
   reminders: Reminder[];
 };
 
+const WIZARD_STEPS = {
+  HEADER: 0,
+  MONDAY: 1,
+  TUESDAY: 2,
+  WEDNESDAY: 3,
+  THURSDAY: 4,
+  FRIDAY: 5,
+  SATURDAY: 6,
+  SUNDAY: 7,
+  REVIEW: 8,
+} as const;
+
+const TOTAL_STEPS = 9;
+
+function getStepLabel(step: number): string {
+  if (step === WIZARD_STEPS.HEADER) return 'Timesheet Info';
+  if (step === WIZARD_STEPS.REVIEW) return 'Review & Submit';
+  return DAY_LABELS[DAYS[step - 1]] || '';
+}
+
 export default function TimesheetPage() {
   const { user } = useAuth();
   const { toast } = useToast();
   const [showSettings, setShowSettings] = useState(false);
   const [dismissedReminders, setDismissedReminders] = useState<Set<string>>(new Set());
   const [jobSuggestions, setJobSuggestions] = useState<Record<string, Job[]>>({});
-  const [expandedDays, setExpandedDays] = useState<Set<string>>(new Set(DAYS));
+  const [currentStep, setCurrentStep] = useState(WIZARD_STEPS.HEADER);
+  const [showConfirmSubmit, setShowConfirmSubmit] = useState(false);
 
   const handleAddressLookup = async (day: string, jobIndex: number, address: string) => {
     if (!address.trim()) return;
@@ -195,9 +210,7 @@ export default function TimesheetPage() {
         setJobSuggestions((prev) => { const next = { ...prev }; delete next[key]; return next; });
       }
     } catch {
-      // silently fail
     }
-    // Auto-calculate KM from previous job (same day)
     if (jobIndex > 0) {
       const jobs = form.getValues(`${day as typeof DAYS[number]}.jobs`) || [];
       const prevJob = jobs[jobIndex - 1];
@@ -209,7 +222,7 @@ export default function TimesheetPage() {
 
   const { data: remindersData } = useQuery<RemindersData>({
     queryKey: ["/api/timesheets/reminders"],
-    refetchInterval: 60000, // Refresh every minute
+    refetchInterval: 60000,
   });
 
   const form = useForm<TimesheetFormValues>({
@@ -243,7 +256,6 @@ export default function TimesheetPage() {
 
   const DRAFT_STORAGE_KEY = `timesheet-draft-${user?.id || 'anon'}`;
 
-  // Restore draft from localStorage on mount
   useEffect(() => {
     if (draftRestored) return;
     try {
@@ -271,7 +283,6 @@ export default function TimesheetPage() {
     setDraftRestored(true);
   }, [DRAFT_STORAGE_KEY, draftRestored]);
 
-  // Debounced autosave to localStorage
   useEffect(() => {
     if (!draftRestored) return;
     if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
@@ -280,7 +291,6 @@ export default function TimesheetPage() {
         const values = form.getValues();
         localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(values));
       } catch (e) {
-        // Ignore storage errors
       }
     }, 2000);
     return () => {
@@ -288,12 +298,10 @@ export default function TimesheetPage() {
     };
   }, [watchedValues, draftRestored, DRAFT_STORAGE_KEY]);
 
-  // Clear draft after successful submission
   const clearDraft = useCallback(() => {
     localStorage.removeItem(DRAFT_STORAGE_KEY);
   }, [DRAFT_STORAGE_KEY]);
 
-  // Auto-calculate hours when start/finish times or lunch break change
   useEffect(() => {
     DAYS.forEach((day) => {
       const entry = watchedValues[day];
@@ -306,26 +314,22 @@ export default function TimesheetPage() {
     });
   }, [watchedValues, form]);
 
-  // Auto-calculate total kilometers from all daily entries
   useEffect(() => {
-    // Check if any kilometers data has been entered
     const kmEntries = DAYS.map(day => {
       const entry = watchedValues[day];
       return toNumberOrUndefined(entry?.totalKilometers);
     }).filter(val => val !== undefined);
-    
-    // Only calculate if at least one day has kilometers data
+
     if (kmEntries.length === 0) {
       if (watchedValues.totalKilometers !== undefined) {
         form.setValue('totalKilometers', undefined);
       }
       return;
     }
-    
-    // Calculate total from defined values
+
     const total = kmEntries.reduce((sum, val) => sum + (val || 0), 0);
     const roundedTotal = Math.round(total * 100) / 100;
-    
+
     if (roundedTotal !== watchedValues.totalKilometers) {
       form.setValue('totalKilometers', roundedTotal);
     }
@@ -351,7 +355,6 @@ export default function TimesheetPage() {
     },
   });
 
-  // Function to calculate distance between two locations using the API
   const calculateDistance = async (origin: string, destination: string): Promise<number | null> => {
     try {
       const response = await apiRequest('POST', '/api/calculate-distance', { origin, destination });
@@ -377,11 +380,10 @@ export default function TimesheetPage() {
     }
   };
 
-  // Calculate distance for a specific job
   const handleCalculateDistance = async (day: typeof DAYS[number], jobIndex: number) => {
     const jobs = form.getValues(`${day}.jobs`) || [];
     const currentJob = jobs[jobIndex];
-    
+
     if (!currentJob?.location) {
       toast({
         title: "Location Required",
@@ -391,11 +393,8 @@ export default function TimesheetPage() {
       return;
     }
 
-    // Get the previous job's location (or a base location for the first job)
     let origin: string;
     if (jobIndex === 0) {
-      // For the first job, we could use a base/depot location or ask user
-      // For now, we'll skip calculation for the first job
       toast({
         title: "First Job",
         description: "Enter kilometers manually for the first job (from your starting point).",
@@ -419,11 +418,10 @@ export default function TimesheetPage() {
       const updatedJobs = [...jobs];
       updatedJobs[jobIndex] = { ...updatedJobs[jobIndex], kilometers };
       form.setValue(`${day}.jobs`, updatedJobs);
-      
-      // Recalculate daily total
+
       const totalKm = updatedJobs.reduce((sum, j) => sum + (j.kilometers || 0), 0);
       form.setValue(`${day}.totalKilometers`, totalKm > 0 ? totalKm : undefined);
-      
+
       toast({
         title: "Distance Calculated",
         description: `Distance: ${kilometers} km`,
@@ -442,6 +440,8 @@ export default function TimesheetPage() {
         description: "Your timesheet has been submitted successfully.",
       });
       form.reset();
+      setCurrentStep(WIZARD_STEPS.HEADER);
+      setShowConfirmSubmit(false);
     },
     onError: (error: Error) => {
       toast({
@@ -453,7 +453,6 @@ export default function TimesheetPage() {
   });
 
   const onSaveDraft = async () => {
-    // Trigger validation first
     const isValid = await form.trigger();
     if (!isValid) {
       toast({
@@ -470,31 +469,101 @@ export default function TimesheetPage() {
     submitMutation.mutate(data);
   };
 
+  const dayHasData = (day: string): boolean => {
+    const entry = watchedValues[day as typeof DAYS[number]];
+    if (!entry) return false;
+    const hasHours = (entry.hours || 0) > 0;
+    const hasLeave = entry.leaveType && entry.leaveType !== 'none';
+    const hasJobs = entry.jobs?.some((j: any) => j.jobNo || j.location);
+    const hasComments = entry.comments && entry.comments.trim().length > 0;
+    const hasStart = entry.start && entry.start.trim().length > 0;
+    return hasHours || !!hasLeave || !!hasJobs || !!hasComments || !!hasStart;
+  };
+
+  const headerComplete = (): boolean => {
+    const name = form.getValues('employeeName');
+    const week = form.getValues('weekEnding');
+    return !!(name && name.trim() && week);
+  };
+
+  const handleNext = () => {
+    if (currentStep === WIZARD_STEPS.HEADER) {
+      if (!headerComplete()) {
+        const name = form.getValues('employeeName');
+        if (!name || !name.trim()) {
+          toast({ title: "Required", description: "Please enter your name.", variant: "destructive" });
+        } else {
+          toast({ title: "Required", description: "Please select the week ending date.", variant: "destructive" });
+        }
+        return;
+      }
+    }
+
+    if (currentStep < WIZARD_STEPS.REVIEW) {
+      setCurrentStep(prev => prev + 1);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleBack = () => {
+    if (currentStep > WIZARD_STEPS.MONDAY) {
+      setCurrentStep(prev => prev - 1);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const goToStep = (step: number) => {
+    if (!headerComplete()) {
+      toast({ title: "Required", description: "Please complete the timesheet info first.", variant: "destructive" });
+      setCurrentStep(WIZARD_STEPS.HEADER);
+      return;
+    }
+    if (step === WIZARD_STEPS.REVIEW) {
+      return;
+    }
+    setCurrentStep(step);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const getDateForDay = (day: string): string => {
+    const weekEndingStr = watchedValues.weekEnding;
+    if (!weekEndingStr) return '';
+    const we = new Date(weekEndingStr + 'T00:00:00');
+    const dayDate = new Date(we);
+    dayDate.setDate(we.getDate() - DAY_OFFSETS[day]);
+    return dayDate.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' });
+  };
+
+  const getTotalHoursForWeek = (): number => {
+    return DAYS.reduce((total, day) => {
+      const entry = watchedValues[day];
+      return total + (entry?.hours || 0);
+    }, 0);
+  };
+
   if (showSettings && user?.isAdmin) {
     return <AdminSettings onBack={() => setShowSettings(false)} />;
   }
 
+  const progressPercent = ((currentStep) / (TOTAL_STEPS - 1)) * 100;
+
   return (
     <div className="min-h-screen bg-background">
       <header className="sticky top-0 z-50 border-b bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/60">
-        <div className="container mx-auto px-4 py-3 flex items-center justify-between">
+        <div className="container mx-auto px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <Calendar className="w-6 h-6 text-primary" />
             <div>
-              <h1 className="text-lg font-semibold" data-testid="text-header-title">Weekly Timesheet</h1>
+              <h1 className="text-lg font-semibold" data-testid="text-header-title">Timesheet Wizard</h1>
               <p className="text-xs text-muted-foreground">Prestige Plumbing & Drains</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             {user?.role === USER_ROLES.PRINCIPAL && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Link href="/principal">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      data-testid="button-principal-dashboard"
-                    >
+                    <Button variant="ghost" size="icon" data-testid="button-principal-dashboard">
                       <Crown className="w-4 h-4" />
                     </Button>
                   </Link>
@@ -505,11 +574,7 @@ export default function TimesheetPage() {
             <Tooltip>
               <TooltipTrigger asChild>
                 <Link href="/history">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    data-testid="button-history"
-                  >
+                  <Button variant="ghost" size="icon" data-testid="button-history">
                     <History className="w-4 h-4" />
                   </Button>
                 </Link>
@@ -517,46 +582,33 @@ export default function TimesheetPage() {
               <TooltipContent>Timesheet History</TooltipContent>
             </Tooltip>
             {(user?.role === USER_ROLES.ADMIN || user?.role === USER_ROLES.PRINCIPAL) && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Link href="/foreman">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      data-testid="button-foreman-inbox"
-                    >
-                      <HardHat className="w-4 h-4" />
-                    </Button>
-                  </Link>
-                </TooltipTrigger>
-                <TooltipContent>Foreman Inbox</TooltipContent>
-              </Tooltip>
-            )}
-            {(user?.role === USER_ROLES.ADMIN || user?.role === USER_ROLES.PRINCIPAL) && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Link href="/admin">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      data-testid="button-admin-dashboard"
-                    >
-                      <Shield className="w-4 h-4" />
-                    </Button>
-                  </Link>
-                </TooltipTrigger>
-                <TooltipContent>Admin Dashboard</TooltipContent>
-              </Tooltip>
+              <>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Link href="/foreman">
+                      <Button variant="ghost" size="icon" data-testid="button-foreman-inbox">
+                        <HardHat className="w-4 h-4" />
+                      </Button>
+                    </Link>
+                  </TooltipTrigger>
+                  <TooltipContent>Foreman Inbox</TooltipContent>
+                </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Link href="/admin">
+                      <Button variant="ghost" size="icon" data-testid="button-admin-dashboard">
+                        <Shield className="w-4 h-4" />
+                      </Button>
+                    </Link>
+                  </TooltipTrigger>
+                  <TooltipContent>Admin Dashboard</TooltipContent>
+                </Tooltip>
+              </>
             )}
             {user?.isAdmin === 1 && (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => setShowSettings(true)}
-                    data-testid="button-settings"
-                  >
+                  <Button variant="ghost" size="icon" onClick={() => setShowSettings(true)} data-testid="button-settings">
                     <Settings className="w-4 h-4" />
                   </Button>
                 </TooltipTrigger>
@@ -565,12 +617,7 @@ export default function TimesheetPage() {
             )}
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => window.location.href = '/api/logout'}
-                  data-testid="button-logout"
-                >
+                <Button variant="ghost" size="icon" onClick={() => window.location.href = '/api/logout'} data-testid="button-logout">
                   <LogOut className="w-4 h-4" />
                 </Button>
               </TooltipTrigger>
@@ -580,18 +627,18 @@ export default function TimesheetPage() {
         </div>
       </header>
 
-      <main className="container mx-auto px-4 py-6 max-w-4xl">
-        {remindersData && remindersData.reminders.length > 0 && (
+      <main className="container mx-auto px-4 py-6 max-w-2xl">
+        {remindersData && remindersData.reminders.length > 0 && currentStep === WIZARD_STEPS.HEADER && (
           <div className="mb-6 space-y-2" data-testid="reminder-banner">
             {remindersData.reminders
               .filter(r => !dismissedReminders.has(r.message))
               .slice(0, 3)
               .map((reminder, index) => (
-                <div 
-                  key={index} 
-                  className={`flex items-center justify-between p-3 rounded-lg border ${
-                    reminder.priority === 'high' 
-                      ? 'bg-destructive/10 border-destructive/20' 
+                <div
+                  key={index}
+                  className={`flex items-center justify-between gap-3 p-3 rounded-md border ${
+                    reminder.priority === 'high'
+                      ? 'bg-destructive/10 border-destructive/20'
                       : 'bg-amber-500/10 border-amber-500/20'
                   }`}
                   data-testid={`reminder-${reminder.type}-${index}`}
@@ -609,7 +656,6 @@ export default function TimesheetPage() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-8 w-8"
                         onClick={() => {
                           setDismissedReminders(prev => new Set([...prev, reminder.message]));
                         }}
@@ -625,563 +671,191 @@ export default function TimesheetPage() {
           </div>
         )}
 
+        {/* Progress Indicator */}
+        <div className="mb-6">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="text-sm font-medium" data-testid="text-step-label">{getStepLabel(currentStep)}</span>
+            <span className="text-sm text-muted-foreground" data-testid="text-step-counter">
+              {currentStep === WIZARD_STEPS.HEADER ? 'Getting Started' :
+               currentStep === WIZARD_STEPS.REVIEW ? 'Final Review' :
+               `Day ${currentStep} of 7`}
+            </span>
+          </div>
+          <Progress value={progressPercent} className="h-2" data-testid="progress-bar" />
+          <div className="flex gap-1 mt-3 flex-wrap justify-center items-end">
+            <button
+              type="button"
+              onClick={() => {
+                setCurrentStep(WIZARD_STEPS.HEADER);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={cn(
+                "flex flex-col items-center gap-0.5 px-2 py-1 rounded-md text-xs transition-colors min-w-[40px]",
+                currentStep === WIZARD_STEPS.HEADER && "bg-primary text-primary-foreground",
+                currentStep !== WIZARD_STEPS.HEADER && headerComplete() && "bg-muted text-foreground",
+                currentStep !== WIZARD_STEPS.HEADER && !headerComplete() && "text-muted-foreground"
+              )}
+              data-testid="button-step-info"
+            >
+              <span className="font-medium">Info</span>
+              {headerComplete() && currentStep !== WIZARD_STEPS.HEADER && (
+                <CheckCircle2 className="w-3 h-3 text-green-600 dark:text-green-400" />
+              )}
+            </button>
+            <Separator orientation="vertical" className="h-4 mx-0.5" />
+            {DAYS.map((day, i) => {
+              const stepNum = i + 1;
+              const isActive = currentStep === stepNum;
+              const hasData = dayHasData(day);
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  onClick={() => goToStep(stepNum)}
+                  className={cn(
+                    "flex flex-col items-center gap-0.5 px-2 py-1 rounded-md text-xs transition-colors min-w-[40px]",
+                    isActive && "bg-primary text-primary-foreground",
+                    !isActive && hasData && "bg-muted text-foreground",
+                    !isActive && !hasData && "text-muted-foreground"
+                  )}
+                  data-testid={`button-step-${day}`}
+                >
+                  <span className="font-medium">{DAY_SHORT_LABELS[day]}</span>
+                  {hasData && !isActive && (
+                    <CheckCircle2 className="w-3 h-3 text-green-600 dark:text-green-400" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-            {/* Header Info */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Timesheet Information</CardTitle>
-              </CardHeader>
-              <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <FormField
-                  control={form.control}
-                  name="employeeName"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Employee Name</FormLabel>
-                      <FormControl>
-                        <Input {...field} data-testid="input-employee-name" />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="weekEnding"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Week Ending</FormLabel>
-                      <FormControl>
-                        <Input type="date" {...field} data-testid="input-week-ending" />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </CardContent>
-            </Card>
 
-            {/* Daily Entries */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Daily Time Entries</CardTitle>
-                <CardDescription>Enter your hours, job details, travel, and leave for each day</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {DAYS.map((day) => {
-                  const weekEndingStr = watchedValues.weekEnding;
-                  let dateForDay = '';
-                  if (weekEndingStr) {
-                    const we = new Date(weekEndingStr + 'T00:00:00');
-                    const dayDate = new Date(we);
-                    dayDate.setDate(we.getDate() - DAY_OFFSETS[day]);
-                    dateForDay = dayDate.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
-                  }
-                  const dayEntry = watchedValues[day];
-                  const leaveLabel = LEAVE_TYPES.find(lt => lt.value === dayEntry?.leaveType)?.label;
-                  return (
-                  <Collapsible
-                    key={day}
-                    open={expandedDays.has(day)}
-                    onOpenChange={(open) => {
-                      const newExpanded = new Set(expandedDays);
-                      if (open) newExpanded.add(day); else newExpanded.delete(day);
-                      setExpandedDays(newExpanded);
-                    }}
-                  >
-                    <CollapsibleTrigger asChild>
-                      <div className="flex items-center justify-between gap-3 p-3 cursor-pointer hover-elevate rounded-md bg-muted/30" data-testid={`collapsible-trigger-${day}`}>
-                        <div className="flex items-center gap-3">
-                          <span className="font-semibold text-sm">{DAY_SHORT_LABELS[day]}</span>
-                          {dateForDay && <span className="text-xs text-muted-foreground">{dateForDay}</span>}
-                        </div>
-                        <div className="flex items-center gap-3">
-                          {dayEntry?.hours ? (
-                            <Badge variant="secondary">{dayEntry.hours}h</Badge>
-                          ) : dayEntry?.leaveType && dayEntry?.leaveType !== 'none' ? (
-                            <Badge variant="outline">{leaveLabel}</Badge>
-                          ) : null}
-                          <ChevronDown className={cn("h-4 w-4 transition-transform", expandedDays.has(day) && "rotate-180")} />
-                        </div>
-                      </div>
-                    </CollapsibleTrigger>
-                    <CollapsibleContent>
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-3">
-                      <FormField
-                        control={form.control}
-                        name={`${day}.leaveType`}
-                        render={({ field }) => (
-                          <FormItem className="md:col-span-3">
-                            <FormLabel className="text-xs">Leave Type</FormLabel>
-                            <Select onValueChange={field.onChange} value={field.value || 'none'}>
-                              <FormControl>
-                                <SelectTrigger data-testid={`select-leave-${day}`}>
-                                  <SelectValue />
-                                </SelectTrigger>
-                              </FormControl>
-                              <SelectContent>
-                                {LEAVE_TYPES.map((type) => (
-                                  <SelectItem key={type.value} value={type.value}>
-                                    {type.label}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </FormItem>
-                        )}
-                      />
-                      
-                      <FormField
-                        control={form.control}
-                        name={`${day}.start`}
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel className="text-xs">Start</FormLabel>
-                            <FormControl>
-                              <Input type="time" {...field} data-testid={`input-start-${day}`} />
-                            </FormControl>
-                          </FormItem>
-                        )}
-                      />
-                      
-                      <FormField
-                        control={form.control}
-                        name={`${day}.finish`}
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel className="text-xs">Finish</FormLabel>
-                            <FormControl>
-                              <Input type="time" {...field} data-testid={`input-finish-${day}`} />
-                            </FormControl>
-                          </FormItem>
-                        )}
-                      />
-                      
-                      <FormField
-                        control={form.control}
-                        name={`${day}.lunchBreak`}
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel className="text-xs">Lunch (mins)</FormLabel>
-                            <FormControl>
-                              <Input 
-                                type="number" 
-                                min="0"
-                                max="120"
-                                step="5"
-                                placeholder="0"
-                                {...field}
-                                value={field.value ?? ''}
-                                onChange={(e) => field.onChange(e.target.value ? parseInt(e.target.value) : undefined)}
-                                data-testid={`input-lunch-${day}`}
-                              />
-                            </FormControl>
-                          </FormItem>
-                        )}
-                      />
-                      
-                      <FormField
-                        control={form.control}
-                        name={`${day}.hours`}
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel className="text-xs">Hours</FormLabel>
-                            <FormControl>
-                              <Input 
-                                type="number" 
-                                step="0.01"
-                                {...field} 
-                                value={field.value ?? ''}
-                                onChange={(e) => field.onChange(e.target.value)}
-                                readOnly
-                                className="bg-muted"
-                                data-testid={`text-hours-${day}`}
-                              />
-                            </FormControl>
-                          </FormItem>
-                        )}
-                      />
-                      
-                      <div className="md:col-span-3 space-y-2">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <label className="text-xs font-medium">Jobs & Kilometers</label>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              const currentJobs = form.getValues(`${day}.jobs`) || [];
-                              form.setValue(`${day}.jobs`, [...currentJobs, { jobNo: '', location: '', kilometers: undefined }]);
-                            }}
-                            data-testid={`button-add-job-${day}`}
-                          >
-                            <Plus className="h-3 w-3 mr-1" /> Add Job
-                          </Button>
-                        </div>
-                        {(watchedValues[day]?.jobs || []).map((job, jobIndex) => (
-                          <div key={jobIndex} className="grid grid-cols-12 gap-2 items-end p-2 bg-muted/50 rounded">
-                            <div className="col-span-3">
-                              <label className="text-xs font-medium">Job No</label>
-                              <Input
-                                value={job?.jobNo || ''}
-                                onChange={(e) => {
-                                  const jobs = [...(form.getValues(`${day}.jobs`) || [])];
-                                  jobs[jobIndex] = { ...jobs[jobIndex], jobNo: e.target.value };
-                                  form.setValue(`${day}.jobs`, jobs);
-                                }}
-                                placeholder="Job #"
-                                data-testid={`input-job-${day}-${jobIndex}`}
-                              />
-                            </div>
-                            <div className="col-span-5">
-                              <label className="text-xs font-medium">Location</label>
-                              <div className="flex gap-1">
-                                <Input
-                                  value={job?.location || ''}
-                                  onChange={(e) => {
-                                    const jobs = [...(form.getValues(`${day}.jobs`) || [])];
-                                    jobs[jobIndex] = { ...jobs[jobIndex], location: e.target.value };
-                                    form.setValue(`${day}.jobs`, jobs);
-                                  }}
-                                  onBlur={(e) => handleAddressLookup(day, jobIndex, e.target.value)}
-                                  placeholder="Address or location"
-                                  data-testid={`input-location-${day}-${jobIndex}`}
-                                />
-                                {job?.location && (
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="icon"
-                                        onClick={() => window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(job.location || '')}`, '_blank')}
-                                        data-testid={`button-open-maps-${day}-${jobIndex}`}
-                                      >
-                                        <ExternalLink className="h-4 w-4" />
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>Open in Maps</TooltipContent>
-                                  </Tooltip>
-                                )}
-                              </div>
-                              {jobSuggestions[`${day}-${jobIndex}`] && jobSuggestions[`${day}-${jobIndex}`].length > 1 && (
-                                <div className="mt-1">
-                                  <select
-                                    className="w-full text-xs border rounded-md p-1 bg-background"
-                                    defaultValue=""
-                                    onChange={(e) => {
-                                      if (!e.target.value) return;
-                                      const jobs = [...(form.getValues(`${day}.jobs`) || [])];
-                                      jobs[jobIndex] = { ...jobs[jobIndex], jobNo: e.target.value };
-                                      form.setValue(`${day}.jobs`, jobs);
-                                      setJobSuggestions((prev) => { const next = { ...prev }; delete next[`${day}-${jobIndex}`]; return next; });
-                                    }}
-                                    data-testid={`select-job-suggestion-${day}-${jobIndex}`}
-                                  >
-                                    <option value="">Select a matching job...</option>
-                                    {jobSuggestions[`${day}-${jobIndex}`].map((j) => (
-                                      <option key={j.id} value={j.jobNo}>{j.jobNo} - {j.address}</option>
-                                    ))}
-                                  </select>
-                                </div>
-                              )}
-                            </div>
-                            <div className="col-span-2">
-                              <label className="text-xs font-medium">Km</label>
-                              <div className="flex gap-1">
-                                <Input
-                                  type="number"
-                                  step="1"
-                                  min="0"
-                                  value={job?.kilometers ?? ''}
-                                  onChange={(e) => {
-                                    const jobs = [...(form.getValues(`${day}.jobs`) || [])];
-                                    jobs[jobIndex] = { ...jobs[jobIndex], kilometers: e.target.value ? Math.round(parseInt(e.target.value)) : undefined };
-                                    form.setValue(`${day}.jobs`, jobs);
-                                    const totalKm = jobs.reduce((sum, j) => sum + (j.kilometers || 0), 0);
-                                    form.setValue(`${day}.totalKilometers`, totalKm > 0 ? totalKm : undefined);
-                                  }}
-                                  placeholder="0"
-                                  className="w-16"
-                                  data-testid={`input-km-${day}-${jobIndex}`}
-                                />
-                                {jobIndex > 0 && (
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="icon"
-                                        onClick={() => handleCalculateDistance(day, jobIndex)}
-                                        data-testid={`button-calc-km-${day}-${jobIndex}`}
-                                      >
-                                        <MapPin className="h-4 w-4" />
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>Calculate Distance</TooltipContent>
-                                  </Tooltip>
-                                )}
-                              </div>
-                            </div>
-                            <div className="col-span-1">
-                              {(watchedValues[day]?.jobs?.length || 0) > 1 && (
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="icon"
-                                      onClick={() => {
-                                        const jobs = [...(form.getValues(`${day}.jobs`) || [])];
-                                        jobs.splice(jobIndex, 1);
-                                        form.setValue(`${day}.jobs`, jobs);
-                                        const totalKm = jobs.reduce((sum, j) => sum + (j.kilometers || 0), 0);
-                                        form.setValue(`${day}.totalKilometers`, totalKm > 0 ? totalKm : undefined);
-                                      }}
-                                      data-testid={`button-remove-job-${day}-${jobIndex}`}
-                                    >
-                                      <Trash2 className="h-4 w-4 text-destructive" />
-                                    </Button>
-                                  </TooltipTrigger>
-                                  <TooltipContent>Remove Job</TooltipContent>
-                                </Tooltip>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                        {(watchedValues[day]?.totalKilometers ?? 0) > 0 && (
-                          <div className="text-xs text-muted-foreground text-right">
-                            Day Total: {Math.round(watchedValues[day]?.totalKilometers || 0)} km
-                          </div>
-                        )}
-                      </div>
-                      
-                      <FormField
-                        control={form.control}
-                        name={`${day}.comments`}
-                        render={({ field }) => {
-                          const leaveType = form.watch(`${day}.leaveType`);
-                          const isOtherLeave = leaveType === 'other';
-                          return (
-                            <FormItem className="md:col-span-3">
-                              <FormLabel className="text-xs">
-                                {isOtherLeave ? 'Description (Required)' : 'Comments'}
-                                {isOtherLeave && <span className="text-destructive ml-1">*</span>}
-                              </FormLabel>
-                              <FormControl>
-                                <Input 
-                                  {...field} 
-                                  data-testid={`input-comments-${day}`}
-                                  placeholder={isOtherLeave ? "Please describe the leave type..." : ""}
-                                  className={isOtherLeave && !field.value?.trim() ? "border-destructive" : ""}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          );
-                        }}
-                      />
-                      </div>
-                    </CollapsibleContent>
-                  </Collapsible>
-                  );
-                })}
-              </CardContent>
-            </Card>
-
-
-            {/* Bottom Section */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Summary & Signatures</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {user?.productivityEnabled && (
+            {/* Step 0: Header Info */}
+            {currentStep === WIZARD_STEPS.HEADER && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Timesheet Information</CardTitle>
+                  <CardDescription>Enter your name and the week ending date to get started</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
                   <FormField
                     control={form.control}
-                    name="productivity"
+                    name="employeeName"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Productivity</FormLabel>
+                        <FormLabel>Employee Name</FormLabel>
                         <FormControl>
-                          <Input {...field} data-testid="input-productivity" />
+                          <Input {...field} data-testid="input-employee-name" />
                         </FormControl>
-                      </FormItem>
-                    )}
-                  />
-                  )}
-                  <FormField
-                    control={form.control}
-                    name="totalKilometers"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Total Kilometers</FormLabel>
-                        <FormControl>
-                          <Input 
-                            type="number" 
-                            step="0.01"
-                            {...field}
-                            value={field.value ?? ''}
-                            onChange={(e) => field.onChange(e.target.value)}
-                            readOnly
-                            className="bg-muted font-semibold"
-                            data-testid="text-total-travel"
-                          />
-                        </FormControl>
-                      </FormItem>
-                    )}
-                  />
-                </div>
-
-                <FormField
-                  control={form.control}
-                  name="comments"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Comments</FormLabel>
-                      <FormControl>
-                        <Textarea 
-                          {...field} 
-                          rows={3}
-                          data-testid="input-overall-comments"
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-
-                <Separator />
-
-                {/* File Attachments */}
-                <FormField
-                  control={form.control}
-                  name="attachments"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormControl>
-                        <FileAttachments
-                          attachments={field.value || []}
-                          onChange={field.onChange}
-                          label="Receipts & Certificates"
-                          maxFiles={10}
-                          data-testid="input-attachments"
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <Separator />
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <FormField
-                    control={form.control}
-                    name="employeeSignature"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormControl>
-                          <SignaturePad
-                            value={field.value}
-                            onChange={field.onChange}
-                            label="Employee Signature"
-                            placeholder="Sign here..."
-                            data-testid="input-employee-signature"
-                          />
-                        </FormControl>
+                        <FormMessage />
                       </FormItem>
                     )}
                   />
                   <FormField
                     control={form.control}
-                    name="foremanSignature"
+                    name="weekEnding"
                     render={({ field }) => (
                       <FormItem>
+                        <FormLabel>Week Ending</FormLabel>
                         <FormControl>
-                          <SignaturePad
-                            value={field.value}
-                            onChange={field.onChange}
-                            label="Foreman Signature"
-                            placeholder="Sign here..."
-                            data-testid="input-foreman-signature"
-                          />
+                          <Input type="date" {...field} data-testid="input-week-ending" />
                         </FormControl>
+                        <FormMessage />
                       </FormItem>
                     )}
                   />
-                </div>
+                </CardContent>
+              </Card>
+            )}
 
-                <FormField
-                  control={form.control}
-                  name="signatureDate"
-                  render={({ field }) => (
-                    <FormItem className="md:w-1/2">
-                      <FormLabel>Date</FormLabel>
-                      <FormControl>
-                        <Input type="date" {...field} data-testid="input-signature-date" />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-              </CardContent>
-            </Card>
+            {/* Steps 1-7: Daily Entries */}
+            {currentStep >= WIZARD_STEPS.MONDAY && currentStep <= WIZARD_STEPS.SUNDAY && (
+              <DailyStep
+                day={DAYS[currentStep - 1]}
+                dateLabel={getDateForDay(DAYS[currentStep - 1])}
+                form={form}
+                watchedValues={watchedValues}
+                jobSuggestions={jobSuggestions}
+                setJobSuggestions={setJobSuggestions}
+                handleAddressLookup={handleAddressLookup}
+                handleCalculateDistance={handleCalculateDistance}
+              />
+            )}
 
-            {/* Employee Declaration */}
-            <Card>
-              <CardContent className="pt-6">
-                <FormField
-                  control={form.control}
-                  name="employeeDeclaration"
-                  render={({ field }) => (
-                    <FormItem className="flex flex-row items-start space-x-3 space-y-0">
-                      <FormControl>
-                        <input
-                          type="checkbox"
-                          checked={field.value}
-                          onChange={field.onChange}
-                          className="mt-1 h-4 w-4 rounded border-gray-300"
-                          data-testid="checkbox-declaration"
-                        />
-                      </FormControl>
-                      <div className="space-y-1 leading-none">
-                        <FormLabel className="text-sm font-medium">
-                          Employee Declaration
-                        </FormLabel>
-                        <p className="text-xs text-muted-foreground">
-                          I declare that the information provided in this timesheet is true and accurate to the best of my knowledge. I understand that falsifying timesheet information may result in disciplinary action.
-                        </p>
-                      </div>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </CardContent>
-            </Card>
+            {/* Step 8: Review & Submit */}
+            {currentStep === WIZARD_STEPS.REVIEW && (
+              <ReviewStep
+                form={form}
+                watchedValues={watchedValues}
+                user={user}
+                getTotalHoursForWeek={getTotalHoursForWeek}
+                goToStep={goToStep}
+                showConfirmSubmit={showConfirmSubmit}
+                setShowConfirmSubmit={setShowConfirmSubmit}
+                submitMutation={submitMutation}
+                onSubmit={onSubmit}
+              />
+            )}
 
-            {/* Action Buttons */}
-            <div className="flex flex-col sm:flex-row gap-3 sticky bottom-0 bg-background/95 backdrop-blur py-4 border-t">
+            {/* Navigation Buttons */}
+            <div className="flex items-center justify-between gap-3 sticky bottom-0 bg-background/95 backdrop-blur py-4 border-t">
               <Button
                 type="button"
                 variant="outline"
-                onClick={onSaveDraft}
-                disabled={saveDraftMutation.isPending}
-                className="flex-1"
-                data-testid="button-save-draft"
+                onClick={handleBack}
+                disabled={currentStep <= WIZARD_STEPS.MONDAY}
+                data-testid="button-back"
               >
-                <Save className="w-4 h-4 mr-2" />
-                {saveDraftMutation.isPending ? 'Saving...' : 'Save Draft'}
+                <ChevronLeft className="w-4 h-4 mr-1" />
+                Back
               </Button>
-              <Button
-                type="submit"
-                disabled={submitMutation.isPending || !form.watch('employeeDeclaration')}
-                className="flex-1"
-                data-testid="button-submit"
-              >
-                <Send className="w-4 h-4 mr-2" />
-                {submitMutation.isPending ? 'Submitting...' : 'Submit Timesheet'}
-              </Button>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={onSaveDraft}
+                  disabled={saveDraftMutation.isPending}
+                  data-testid="button-save-draft"
+                >
+                  <Save className="w-4 h-4 mr-1" />
+                  {saveDraftMutation.isPending ? 'Saving...' : 'Save'}
+                </Button>
+
+                {currentStep === WIZARD_STEPS.REVIEW ? (
+                  <Button
+                    type="button"
+                    onClick={() => setShowConfirmSubmit(true)}
+                    disabled={submitMutation.isPending || !form.watch('employeeDeclaration')}
+                    data-testid="button-submit-week"
+                  >
+                    <Send className="w-4 h-4 mr-1" />
+                    {submitMutation.isPending ? 'Submitting...' : 'Submit Week'}
+                  </Button>
+                ) : currentStep === WIZARD_STEPS.SUNDAY ? (
+                  <Button
+                    type="button"
+                    onClick={handleNext}
+                    data-testid="button-review"
+                  >
+                    Review & Submit
+                    <ChevronRight className="w-4 h-4 ml-1" />
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    onClick={handleNext}
+                    data-testid="button-next"
+                  >
+                    Next
+                    <ChevronRight className="w-4 h-4 ml-1" />
+                  </Button>
+                )}
+              </div>
             </div>
           </form>
         </Form>
@@ -1190,7 +864,752 @@ export default function TimesheetPage() {
   );
 }
 
-// Admin Settings Component
+function DailyStep({
+  day,
+  dateLabel,
+  form,
+  watchedValues,
+  jobSuggestions,
+  setJobSuggestions,
+  handleAddressLookup,
+  handleCalculateDistance,
+}: {
+  day: typeof DAYS[number];
+  dateLabel: string;
+  form: any;
+  watchedValues: any;
+  jobSuggestions: Record<string, Job[]>;
+  setJobSuggestions: (fn: (prev: Record<string, Job[]>) => Record<string, Job[]>) => void;
+  handleAddressLookup: (day: string, jobIndex: number, address: string) => void;
+  handleCalculateDistance: (day: typeof DAYS[number], jobIndex: number) => void;
+}) {
+  const dayEntry = watchedValues[day];
+  const hours = dayEntry?.hours || 0;
+  const isLongShift = hours > LONG_SHIFT_THRESHOLD;
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              {DAY_LABELS[day]}
+              {dateLabel && <span className="text-sm font-normal text-muted-foreground">{dateLabel}</span>}
+            </CardTitle>
+            <CardDescription>Enter your hours, jobs, and leave for this day</CardDescription>
+          </div>
+          {hours > 0 && (
+            <Badge variant={isLongShift ? "destructive" : "secondary"} data-testid={`badge-hours-${day}`}>
+              <Clock className="w-3 h-3 mr-1" />
+              {hours}h
+            </Badge>
+          )}
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {isLongShift && (
+          <div className="flex items-center gap-2 p-3 rounded-md bg-destructive/10 border border-destructive/20" data-testid={`warning-long-shift-${day}`}>
+            <AlertTriangle className="w-4 h-4 text-destructive shrink-0" />
+            <span className="text-sm">This shift exceeds {LONG_SHIFT_THRESHOLD} hours. Please verify the times are correct.</span>
+          </div>
+        )}
+
+        <FormField
+          control={form.control}
+          name={`${day}.leaveType`}
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Status</FormLabel>
+              <Select onValueChange={field.onChange} value={field.value || 'none'}>
+                <FormControl>
+                  <SelectTrigger data-testid={`select-leave-${day}`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                </FormControl>
+                <SelectContent>
+                  {LEAVE_TYPES.map((type) => (
+                    <SelectItem key={type.value} value={type.value}>
+                      {type.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FormItem>
+          )}
+        />
+
+        <div className="grid grid-cols-2 gap-4">
+          <FormField
+            control={form.control}
+            name={`${day}.start`}
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Start Time</FormLabel>
+                <FormControl>
+                  <Input type="time" {...field} data-testid={`input-start-${day}`} />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name={`${day}.finish`}
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Finish Time</FormLabel>
+                <FormControl>
+                  <Input type="time" {...field} data-testid={`input-finish-${day}`} />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-4">
+          <FormField
+            control={form.control}
+            name={`${day}.lunchBreak`}
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Break (mins)</FormLabel>
+                <FormControl>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="120"
+                    step="5"
+                    placeholder="0"
+                    {...field}
+                    value={field.value ?? ''}
+                    onChange={(e) => field.onChange(e.target.value ? parseInt(e.target.value) : undefined)}
+                    data-testid={`input-lunch-${day}`}
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name={`${day}.hours`}
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Total Hours</FormLabel>
+                <FormControl>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    {...field}
+                    value={field.value ?? ''}
+                    onChange={(e) => field.onChange(e.target.value)}
+                    readOnly
+                    className="bg-muted font-semibold"
+                    data-testid={`text-hours-${day}`}
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+        </div>
+
+        <Separator />
+
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <label className="text-sm font-medium">Jobs & Travel</label>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const currentJobs = form.getValues(`${day}.jobs`) || [];
+                form.setValue(`${day}.jobs`, [...currentJobs, { jobNo: '', location: '', kilometers: undefined }]);
+              }}
+              data-testid={`button-add-job-${day}`}
+            >
+              <Plus className="h-3 w-3 mr-1" /> Add Job
+            </Button>
+          </div>
+          {(watchedValues[day]?.jobs || []).map((job: any, jobIndex: number) => (
+            <div key={jobIndex} className="space-y-3 p-3 bg-muted/30 rounded-md">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-muted-foreground">Job {jobIndex + 1}</span>
+                {(watchedValues[day]?.jobs?.length || 0) > 1 && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => {
+                          const jobs = [...(form.getValues(`${day}.jobs`) || [])];
+                          jobs.splice(jobIndex, 1);
+                          form.setValue(`${day}.jobs`, jobs);
+                          const totalKm = jobs.reduce((sum: number, j: any) => sum + (j.kilometers || 0), 0);
+                          form.setValue(`${day}.totalKilometers`, totalKm > 0 ? totalKm : undefined);
+                        }}
+                        data-testid={`button-remove-job-${day}-${jobIndex}`}
+                      >
+                        <Trash2 className="h-4 w-4 text-destructive" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Remove Job</TooltipContent>
+                  </Tooltip>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-medium">Job No</label>
+                  <Input
+                    value={job?.jobNo || ''}
+                    onChange={(e) => {
+                      const jobs = [...(form.getValues(`${day}.jobs`) || [])];
+                      jobs[jobIndex] = { ...jobs[jobIndex], jobNo: e.target.value };
+                      form.setValue(`${day}.jobs`, jobs);
+                    }}
+                    placeholder="Job #"
+                    data-testid={`input-job-${day}-${jobIndex}`}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium">Km</label>
+                  <div className="flex gap-1">
+                    <Input
+                      type="number"
+                      step="1"
+                      min="0"
+                      value={job?.kilometers ?? ''}
+                      onChange={(e) => {
+                        const jobs = [...(form.getValues(`${day}.jobs`) || [])];
+                        jobs[jobIndex] = { ...jobs[jobIndex], kilometers: e.target.value ? Math.round(parseInt(e.target.value)) : undefined };
+                        form.setValue(`${day}.jobs`, jobs);
+                        const totalKm = jobs.reduce((sum: number, j: any) => sum + (j.kilometers || 0), 0);
+                        form.setValue(`${day}.totalKilometers`, totalKm > 0 ? totalKm : undefined);
+                      }}
+                      placeholder="0"
+                      data-testid={`input-km-${day}-${jobIndex}`}
+                    />
+                    {jobIndex > 0 && (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            onClick={() => handleCalculateDistance(day, jobIndex)}
+                            data-testid={`button-calc-km-${day}-${jobIndex}`}
+                          >
+                            <MapPin className="h-4 w-4" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>Calculate Distance</TooltipContent>
+                      </Tooltip>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div>
+                <label className="text-xs font-medium">Location</label>
+                <div className="flex gap-1">
+                  <Input
+                    value={job?.location || ''}
+                    onChange={(e) => {
+                      const jobs = [...(form.getValues(`${day}.jobs`) || [])];
+                      jobs[jobIndex] = { ...jobs[jobIndex], location: e.target.value };
+                      form.setValue(`${day}.jobs`, jobs);
+                    }}
+                    onBlur={(e) => handleAddressLookup(day, jobIndex, e.target.value)}
+                    placeholder="Address or location"
+                    data-testid={`input-location-${day}-${jobIndex}`}
+                  />
+                  {job?.location && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          onClick={() => window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(job.location || '')}`, '_blank')}
+                          data-testid={`button-open-maps-${day}-${jobIndex}`}
+                        >
+                          <ExternalLink className="h-4 w-4" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Open in Maps</TooltipContent>
+                    </Tooltip>
+                  )}
+                </div>
+                {jobSuggestions[`${day}-${jobIndex}`] && jobSuggestions[`${day}-${jobIndex}`].length > 1 && (
+                  <div className="mt-1">
+                    <select
+                      className="w-full text-xs border rounded-md p-1 bg-background"
+                      defaultValue=""
+                      onChange={(e) => {
+                        if (!e.target.value) return;
+                        const jobs = [...(form.getValues(`${day}.jobs`) || [])];
+                        jobs[jobIndex] = { ...jobs[jobIndex], jobNo: e.target.value };
+                        form.setValue(`${day}.jobs`, jobs);
+                        setJobSuggestions((prev) => { const next = { ...prev }; delete next[`${day}-${jobIndex}`]; return next; });
+                      }}
+                      data-testid={`select-job-suggestion-${day}-${jobIndex}`}
+                    >
+                      <option value="">Select a matching job...</option>
+                      {jobSuggestions[`${day}-${jobIndex}`].map((j) => (
+                        <option key={j.id} value={j.jobNo}>{j.jobNo} - {j.address}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+          {(watchedValues[day]?.totalKilometers ?? 0) > 0 && (
+            <div className="text-xs text-muted-foreground text-right" data-testid={`text-day-km-${day}`}>
+              Day Total: {Math.round(watchedValues[day]?.totalKilometers || 0)} km
+            </div>
+          )}
+        </div>
+
+        <Separator />
+
+        <FormField
+          control={form.control}
+          name={`${day}.comments`}
+          render={({ field }) => {
+            const leaveType = form.watch(`${day}.leaveType`);
+            const isOtherLeave = leaveType === 'other';
+            return (
+              <FormItem>
+                <FormLabel>
+                  {isOtherLeave ? 'Description (Required)' : 'Notes / Comments'}
+                  {isOtherLeave && <span className="text-destructive ml-1">*</span>}
+                </FormLabel>
+                <FormControl>
+                  <Textarea
+                    {...field}
+                    rows={3}
+                    data-testid={`input-comments-${day}`}
+                    placeholder={isOtherLeave ? "Please describe the leave type..." : "Job description, notes..."}
+                    className={isOtherLeave && !field.value?.trim() ? "border-destructive" : ""}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            );
+          }}
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
+function ReviewStep({
+  form,
+  watchedValues,
+  user,
+  getTotalHoursForWeek,
+  goToStep,
+  showConfirmSubmit,
+  setShowConfirmSubmit,
+  submitMutation,
+  onSubmit,
+}: {
+  form: any;
+  watchedValues: any;
+  user: any;
+  getTotalHoursForWeek: () => number;
+  goToStep: (step: number) => void;
+  showConfirmSubmit: boolean;
+  setShowConfirmSubmit: (v: boolean) => void;
+  submitMutation: any;
+  onSubmit: (data: any) => void;
+}) {
+  const totalWeekHours = getTotalHoursForWeek();
+
+  return (
+    <div className="space-y-6">
+      {showConfirmSubmit && (
+        <Card className="border-primary">
+          <CardContent className="pt-6">
+            <div className="text-center space-y-4">
+              <CheckCircle2 className="w-12 h-12 text-primary mx-auto" />
+              <h3 className="text-lg font-semibold">Confirm Submission</h3>
+              <p className="text-sm text-muted-foreground">
+                You are about to submit your timesheet for the week ending {watchedValues.weekEnding}.
+                Once submitted, you won't be able to make changes unless an admin unlocks it.
+              </p>
+              <div className="flex gap-3 justify-center">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setShowConfirmSubmit(false)}
+                  data-testid="button-cancel-submit"
+                >
+                  Go Back
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => onSubmit(form.getValues())}
+                  disabled={submitMutation.isPending}
+                  data-testid="button-confirm-submit"
+                >
+                  <Send className="w-4 h-4 mr-1" />
+                  {submitMutation.isPending ? 'Submitting...' : 'Confirm & Submit'}
+                </Button>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Weekly Summary */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Weekly Summary</CardTitle>
+          <CardDescription>Review your hours before submitting</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex items-center justify-between gap-3 p-2 bg-muted/30 rounded-md">
+            <span className="text-sm font-medium">Employee</span>
+            <span className="text-sm">{watchedValues.employeeName}</span>
+          </div>
+          <div className="flex items-center justify-between gap-3 p-2 bg-muted/30 rounded-md">
+            <span className="text-sm font-medium">Week Ending</span>
+            <span className="text-sm">{watchedValues.weekEnding}</span>
+          </div>
+
+          <Separator />
+
+          {DAYS.map((day, i) => {
+            const entry = watchedValues[day];
+            const hours = entry?.hours || 0;
+            const leaveType = entry?.leaveType;
+            const leaveLabel = LEAVE_TYPES.find(lt => lt.value === leaveType)?.label;
+            const isLongShift = hours > LONG_SHIFT_THRESHOLD;
+            const hasJobs = entry?.jobs?.filter((j: any) => j.jobNo || j.location).length > 0;
+
+            return (
+              <div
+                key={day}
+                className="flex items-center justify-between gap-3 p-2 rounded-md hover-elevate cursor-pointer"
+                onClick={() => goToStep(i + 1)}
+                data-testid={`review-day-${day}`}
+              >
+                <div className="flex items-center gap-3">
+                  <span className="text-sm font-medium w-12">{DAY_SHORT_LABELS[day]}</span>
+                  <div className="flex flex-col">
+                    {entry?.start && entry?.finish && (
+                      <span className="text-xs text-muted-foreground">{entry.start} - {entry.finish}</span>
+                    )}
+                    {hasJobs && (
+                      <span className="text-xs text-muted-foreground">
+                        {entry.jobs.filter((j: any) => j.jobNo).map((j: any) => j.jobNo).join(', ')}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {isLongShift && <AlertTriangle className="w-3 h-3 text-destructive" />}
+                  {hours > 0 ? (
+                    <Badge variant={isLongShift ? "destructive" : "secondary"}>{hours}h</Badge>
+                  ) : leaveType && leaveType !== 'none' ? (
+                    <Badge variant="outline">{leaveLabel}</Badge>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">No entry</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+
+          <Separator />
+
+          <div className="flex items-center justify-between gap-3 p-3 bg-primary/5 rounded-md">
+            <span className="text-sm font-semibold">Total Week Hours</span>
+            <span className="text-lg font-bold" data-testid="text-total-week-hours">{Math.round(totalWeekHours * 100) / 100}h</span>
+          </div>
+
+          {(watchedValues.totalKilometers ?? 0) > 0 && (
+            <div className="flex items-center justify-between gap-3 p-2 bg-muted/30 rounded-md">
+              <span className="text-sm font-medium">Total Kilometers</span>
+              <span className="text-sm font-semibold" data-testid="text-total-travel">{Math.round(watchedValues.totalKilometers || 0)} km</span>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Office Use Totals */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Office Use / Totals</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-2 gap-4">
+            <FormField
+              control={form.control}
+              name="totalHours"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Total Hours</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      {...field}
+                      value={field.value ?? ''}
+                      onChange={(e) => field.onChange(e.target.value)}
+                      data-testid="input-total-hours"
+                    />
+                  </FormControl>
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="overtimeR1"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Overtime (1.5x)</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      {...field}
+                      value={field.value ?? ''}
+                      onChange={(e) => field.onChange(e.target.value)}
+                      data-testid="input-overtime-r1"
+                    />
+                  </FormControl>
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="overtimeR2"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Overtime (2x)</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      {...field}
+                      value={field.value ?? ''}
+                      onChange={(e) => field.onChange(e.target.value)}
+                      data-testid="input-overtime-r2"
+                    />
+                  </FormControl>
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="sickLeave"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Sick Leave</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      {...field}
+                      value={field.value ?? ''}
+                      onChange={(e) => field.onChange(e.target.value)}
+                      data-testid="input-sick-leave"
+                    />
+                  </FormControl>
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="rdo"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>RDO</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      {...field}
+                      value={field.value ?? ''}
+                      onChange={(e) => field.onChange(e.target.value)}
+                      data-testid="input-rdo"
+                    />
+                  </FormControl>
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="annualLeave"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Annual Leave</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      {...field}
+                      value={field.value ?? ''}
+                      onChange={(e) => field.onChange(e.target.value)}
+                      data-testid="input-annual-leave"
+                    />
+                  </FormControl>
+                </FormItem>
+              )}
+            />
+          </div>
+
+          {user?.productivityEnabled && (
+            <FormField
+              control={form.control}
+              name="productivity"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Productivity</FormLabel>
+                  <FormControl>
+                    <Input {...field} data-testid="input-productivity" />
+                  </FormControl>
+                </FormItem>
+              )}
+            />
+          )}
+
+          <FormField
+            control={form.control}
+            name="comments"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Overall Comments</FormLabel>
+                <FormControl>
+                  <Textarea
+                    {...field}
+                    rows={3}
+                    data-testid="input-overall-comments"
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+        </CardContent>
+      </Card>
+
+      {/* File Attachments */}
+      <Card>
+        <CardContent className="pt-6">
+          <FormField
+            control={form.control}
+            name="attachments"
+            render={({ field }) => (
+              <FormItem>
+                <FormControl>
+                  <FileAttachments
+                    attachments={field.value || []}
+                    onChange={field.onChange}
+                    label="Receipts & Certificates"
+                    maxFiles={10}
+                    data-testid="input-attachments"
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </CardContent>
+      </Card>
+
+      {/* Signatures */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Signatures</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <FormField
+              control={form.control}
+              name="employeeSignature"
+              render={({ field }) => (
+                <FormItem>
+                  <FormControl>
+                    <SignaturePad
+                      value={field.value}
+                      onChange={field.onChange}
+                      label="Employee Signature"
+                      placeholder="Sign here..."
+                      data-testid="input-employee-signature"
+                    />
+                  </FormControl>
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="foremanSignature"
+              render={({ field }) => (
+                <FormItem>
+                  <FormControl>
+                    <SignaturePad
+                      value={field.value}
+                      onChange={field.onChange}
+                      label="Foreman Signature"
+                      placeholder="Sign here..."
+                      data-testid="input-foreman-signature"
+                    />
+                  </FormControl>
+                </FormItem>
+              )}
+            />
+          </div>
+          <FormField
+            control={form.control}
+            name="signatureDate"
+            render={({ field }) => (
+              <FormItem className="md:w-1/2">
+                <FormLabel>Date</FormLabel>
+                <FormControl>
+                  <Input type="date" {...field} data-testid="input-signature-date" />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+        </CardContent>
+      </Card>
+
+      {/* Employee Declaration */}
+      <Card>
+        <CardContent className="pt-6">
+          <FormField
+            control={form.control}
+            name="employeeDeclaration"
+            render={({ field }) => (
+              <FormItem className="flex flex-row items-start space-x-3 space-y-0">
+                <FormControl>
+                  <input
+                    type="checkbox"
+                    checked={field.value}
+                    onChange={field.onChange}
+                    className="mt-1 h-4 w-4 rounded border-gray-300"
+                    data-testid="checkbox-declaration"
+                  />
+                </FormControl>
+                <div className="space-y-1 leading-none">
+                  <FormLabel className="text-sm font-medium">
+                    Employee Declaration
+                  </FormLabel>
+                  <p className="text-xs text-muted-foreground">
+                    I declare that the information provided in this timesheet is true and accurate to the best of my knowledge. I understand that falsifying timesheet information may result in disciplinary action.
+                  </p>
+                </div>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
 function AdminSettings({ onBack }: { onBack: () => void }) {
   const { toast } = useToast();
   const [email, setEmail] = useState('');
@@ -1232,7 +1651,7 @@ function AdminSettings({ onBack }: { onBack: () => void }) {
   return (
     <div className="min-h-screen bg-background">
       <header className="sticky top-0 z-50 border-b bg-card/95 backdrop-blur">
-        <div className="container mx-auto px-4 py-3 flex items-center justify-between">
+        <div className="container mx-auto px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <Settings className="w-6 h-6 text-primary" />
             <h1 className="text-lg font-semibold">Admin Settings</h1>
