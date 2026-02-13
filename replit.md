@@ -22,6 +22,15 @@ Preferred communication style: Simple, everyday language.
 - **OT Calculate Endpoint**: Accepts optional `baseRate` parameter for testing scenarios.
 - **Golden Scenarios Verified**: G1(8h)=8 ordinary, G2(9h)=8/1 OT1, G3(10h)=8/2/0, G4(12h)=8/2/2 — all correct.
 
+### Auto Weekend Recognition
+- **Day Type System**: Each daily entry has `dayType` (weekday/saturday/sunday/public_holiday) and `workedFlag` (boolean).
+- **Default Behavior**: Saturday and Sunday auto-default to `workedFlag: false` with 0 hours, no jobs.
+- **Worked Toggle**: Weekend days show a "Worked this day?" switch. When toggled ON, hours/jobs/leave fields appear.
+- **Validation**: Backend enforces: if `workedFlag=false` on weekend, hours forced to 0; if `workedFlag=true`, hours must be > 0.
+- **UI**: Weekend days show "Weekend" badge, rest message when not worked, optional notes field.
+- **Review Step**: Shows "Weekend - not worked" with 0h badge for non-worked weekend days.
+- **Exports**: Non-worked weekend days naturally export as 0 hours.
+
 ## System Architecture
 
 ### Frontend Architecture

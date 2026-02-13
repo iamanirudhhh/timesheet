@@ -97,8 +97,37 @@ const getClientIp = (req: Request): string => {
 };
 
 // Helper function to normalize daily entries and recalculate totals
-const normalizeDailyEntry = (entry: any): any => {
+const WEEKEND_DAYS = new Set(['saturday', 'sunday']);
+
+const normalizeDailyEntry = (entry: any, dayName?: string): any => {
   if (!entry) return entry;
+  
+  const isWeekend = dayName ? WEEKEND_DAYS.has(dayName) : false;
+  
+  // Auto-set dayType if not provided
+  let dayType = entry.dayType;
+  if (!dayType && dayName) {
+    dayType = isWeekend ? dayName : 'weekday';
+  }
+  
+  // Handle weekend workedFlag logic
+  const workedFlag = entry.workedFlag !== undefined ? entry.workedFlag : (isWeekend ? false : true);
+  
+  // If weekend and not worked, force hours to 0 and clear jobs
+  if (isWeekend && workedFlag === false) {
+    return {
+      ...entry,
+      dayType,
+      workedFlag: false,
+      hours: 0,
+      start: '',
+      finish: '',
+      lunchBreak: undefined,
+      jobs: [],
+      totalKilometers: undefined,
+      leaveType: entry.leaveType || 'none',
+    };
+  }
   
   // Ensure jobs array exists and normalize it
   const jobs = Array.isArray(entry.jobs) ? entry.jobs.map((job: any) => ({
@@ -112,6 +141,8 @@ const normalizeDailyEntry = (entry: any): any => {
   
   return {
     ...entry,
+    dayType,
+    workedFlag,
     jobs,
     totalKilometers: totalKilometers > 0 ? totalKilometers : undefined,
   };
@@ -163,7 +194,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       let totalKilometersFromDays = 0;
       
       for (const day of DAYS) {
-        const normalized = normalizeDailyEntry(req.body[day]);
+        const normalized = normalizeDailyEntry(req.body[day], day);
         normalizedDays[day] = normalized;
         if (normalized?.totalKilometers) {
           totalKilometersFromDays += normalized.totalKilometers;
@@ -245,6 +276,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
       for (const day of DAYS) {
         const entry = req.body[day];
         if (!entry) continue;
+        
+        const isWeekend = WEEKEND_DAYS.has(day);
+        const wFlag = entry.workedFlag;
+        
+        // Weekend with workedFlag=false: skip location check, force 0 hours
+        if (isWeekend && wFlag === false) {
+          const attemptedHours = parseFloat(String(entry.hours || 0));
+          if (attemptedHours > 0) {
+            return res.status(400).json({ error: `${day}: Cannot have hours > 0 when "Worked this day?" is set to No. Either toggle it on or set hours to 0.` });
+          }
+          continue;
+        }
+        
+        // Weekend with workedFlag=true: require hours > 0
+        if (isWeekend && wFlag === true) {
+          const wkHours = parseFloat(String(entry.hours || 0));
+          if (wkHours <= 0) {
+            return res.status(400).json({ error: `${day}: If you worked this weekend day, hours must be greater than 0. If you didn't work, switch "Worked this day?" to No.` });
+          }
+        }
+        
         const hasHours = parseFloat(String(entry.hours || 0)) > 0;
         const hasStart = entry.start && String(entry.start).trim().length > 0;
         const isLeaveOnly = entry.leaveType && entry.leaveType !== 'none' && !hasHours && !hasStart;
@@ -283,7 +335,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       let totalKilometersFromDays = 0;
       
       for (const day of DAYS) {
-        const normalized = normalizeDailyEntry(req.body[day]);
+        const normalized = normalizeDailyEntry(req.body[day], day);
         normalizedDays[day] = normalized;
         if (normalized?.totalKilometers) {
           totalKilometersFromDays += normalized.totalKilometers;

@@ -1,0 +1,138 @@
+Replit TODO — Auto Weekend Recognition + Auto 0 Hours (Sat/Sun)
+1) Define Weekend Logic (Core Rule)
+
+ Add a backend utility: isWeekend(date) -> boolean (Saturday/Sunday based on locale/timezone)
+
+ On timesheet generation (new week), automatically mark:
+
+Saturday = SATURDAY
+
+Sunday = SUNDAY
+
+2) Add Day Status Field (DB)
+
+ Add dayType enum on each day record:
+
+WEEKDAY
+
+SATURDAY
+
+SUNDAY
+
+PUBLIC_HOLIDAY (optional / later)
+
+ Add workedFlag boolean:
+
+default false for Sat/Sun
+
+default true for weekdays (or null if you prefer)
+
+ Add hoursWorked decimal:
+
+auto set to 0 for Sat/Sun when workedFlag=false
+
+3) Auto-Create Weekend Days With 0 Hours
+
+When a weekly timesheet is created (or first opened):
+
+ Auto-create entries for all 7 days
+
+ If dayType is SATURDAY or SUNDAY:
+
+set workedFlag=false
+
+set hoursWorked=0
+
+set jobId=null (unless workedFlag toggled on)
+
+lock/unlock rules apply (see below)
+
+4) UI Behaviour (Wizard)
+
+ On Saturday/Sunday pages:
+
+Display: “Weekend (Saturday)” / “Weekend (Sunday)”
+
+Show a simple toggle: “Worked this day?” (Yes/No) default = No
+
+ If toggle = No:
+
+hours input is disabled
+
+hours displayed as 0
+
+job selection hidden/disabled
+
+user can still add an optional note (optional)
+
+ If toggle = Yes:
+
+enable job selection + hours entry
+
+enforce hoursWorked > 0
+
+status becomes “Worked Weekend”
+
+5) Validation Rules (Frontend + Backend)
+
+ If dayType is SATURDAY or SUNDAY AND workedFlag=false:
+
+force hoursWorked=0 (server-side)
+
+block any attempt to save non-zero hours
+
+ If dayType is SATURDAY or SUNDAY AND workedFlag=true:
+
+require hoursWorked > 0
+
+require jobId (or whatever job field you use)
+
+ Week submission should allow weekend days with 0 hours only if workedFlag=false
+
+6) Prevent User “0 Hours Worked Weekend” Errors
+
+ If user sets workedFlag=true then enters 0 hours:
+
+block save with message: “If you didn’t work, switch Worked = No.”
+
+7) Payroll + Export Handling
+
+ Export weekend days with workedFlag=false either:
+
+Option A: exclude them completely from payroll export (cleanest)
+
+Option B: include them with 0 hours + dayType (only if payroll wants it)
+
+ If weekend worked (workedFlag=true), export:
+
+dayType = SATURDAY/SUNDAY
+
+hours
+
+penalty/OT breakdown if enabled
+
+8) Public Holiday Compatibility (Future-Proofing)
+
+ If a public holiday falls on weekend:
+
+dayType can be PUBLIC_HOLIDAY with a baseDayType (SAT/SUN)
+
+workedFlag default = false
+
+hours default = 0
+
+if workedFlag=true apply PH penalty rules instead of weekend rules (configurable)
+
+9) Tests (Add to Your Test Plan)
+
+ Create week → confirm Sat/Sun auto-created as weekend with 0 hours
+
+ Submit week with no weekend work → passes, Sat/Sun remain 0
+
+ Toggle “Worked Saturday = Yes” → hours required > 0, job required
+
+ Toggle “Worked Sunday = Yes” → same rules
+
+ Attempt API save with weekend workedFlag=false but hours=5 → rejected and corrected to 0
+
+ Export: weekend not worked is excluded (or included with 0 if you choose that approach)

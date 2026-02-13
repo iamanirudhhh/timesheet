@@ -23,6 +23,8 @@ import { USER_ROLES } from "@shared/schema";
 import { SignaturePad } from "@/components/signature-pad";
 import { FileAttachments, type Attachment } from "@/components/file-attachments";
 import type { DailyEntry, Job } from "@shared/schema";
+import { DAY_TYPE } from "@shared/schema";
+import { Switch } from "@/components/ui/switch";
 
 const toNumberOrUndefined = (val: any): number | undefined => {
   if (val === '' || val === null || val === undefined) return undefined;
@@ -45,6 +47,8 @@ const dailyEntrySchema = z.object({
   comments: z.string().optional(),
   totalKilometers: z.preprocess(toNumberOrUndefined, z.number().optional()),
   leaveType: z.enum(['none', 'sick', 'annual', 'personal', 'rdo', 'other']).optional(),
+  dayType: z.enum(['weekday', 'saturday', 'sunday', 'public_holiday']).optional(),
+  workedFlag: z.boolean().optional(),
 }).refine(
   (data) => {
     if (data.leaveType === 'other') {
@@ -57,6 +61,9 @@ const dailyEntrySchema = z.object({
     path: ['comments'],
   }
 );
+
+const WEEKEND_DAYS = ['saturday', 'sunday'] as const;
+const isWeekendDay = (day: string): boolean => WEEKEND_DAYS.includes(day as any);
 
 const timesheetFormSchema = z.object({
   employeeName: z.string().min(1, "Name is required"),
@@ -254,13 +261,13 @@ export default function TimesheetPage() {
     defaultValues: {
       employeeName: user ? `${user.firstName || ''} ${user.lastName || ''}`.trim() : '',
       weekEnding: '',
-      monday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined },
-      tuesday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined },
-      wednesday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined },
-      thursday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined },
-      friday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined },
-      saturday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined },
-      sunday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined },
+      monday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined, dayType: 'weekday', workedFlag: true },
+      tuesday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined, dayType: 'weekday', workedFlag: true },
+      wednesday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined, dayType: 'weekday', workedFlag: true },
+      thursday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined, dayType: 'weekday', workedFlag: true },
+      friday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined, dayType: 'weekday', workedFlag: true },
+      saturday: { leaveType: 'none', jobs: [], totalKilometers: undefined, dayType: 'saturday', workedFlag: false, hours: 0 },
+      sunday: { leaveType: 'none', jobs: [], totalKilometers: undefined, dayType: 'sunday', workedFlag: false, hours: 0 },
       totalHours: undefined,
       overtimeR1: undefined,
       overtimeR2: undefined,
@@ -331,6 +338,12 @@ export default function TimesheetPage() {
   useEffect(() => {
     DAYS.forEach((day) => {
       const entry = watchedValues[day];
+      if (isWeekendDay(day) && entry?.workedFlag === false) {
+        if (entry.hours !== 0) {
+          form.setValue(`${day}.hours`, 0);
+        }
+        return;
+      }
       if (entry?.start && entry?.finish) {
         const hours = calculateHours(entry.start, entry.finish, entry.lunchBreak);
         if (hours !== entry.hours) {
@@ -507,6 +520,7 @@ export default function TimesheetPage() {
   const dayHasData = (day: string): boolean => {
     const entry = watchedValues[day as typeof DAYS[number]];
     if (!entry) return false;
+    if (isWeekendDay(day) && entry.workedFlag === false) return true;
     const hasHours = (entry.hours || 0) > 0;
     const hasLeave = entry.leaveType && entry.leaveType !== 'none';
     const hasJobs = entry.jobs?.some((j: any) => j.jobNo || j.location);
@@ -524,6 +538,7 @@ export default function TimesheetPage() {
   const dayPassesLocationCheck = (day: string): boolean => {
     const entry = watchedValues[day as typeof DAYS[number]];
     if (!entry) return true;
+    if (isWeekendDay(day) && entry.workedFlag === false) return true;
     const hasHours = (entry.hours || 0) > 0;
     const hasStart = entry.start && entry.start.trim().length > 0;
     const hasLeave = entry.leaveType && entry.leaveType !== 'none';
@@ -1008,6 +1023,23 @@ function DailyStep({
   const dayEntry = watchedValues[day];
   const hours = dayEntry?.hours || 0;
   const isLongShift = hours > LONG_SHIFT_THRESHOLD;
+  const isWeekend = isWeekendDay(day);
+  const workedFlag = isWeekend ? (dayEntry?.workedFlag === true) : true;
+
+  const handleWorkedToggle = (worked: boolean) => {
+    form.setValue(`${day}.workedFlag`, worked);
+    if (!worked) {
+      form.setValue(`${day}.hours`, 0);
+      form.setValue(`${day}.start`, '');
+      form.setValue(`${day}.finish`, '');
+      form.setValue(`${day}.lunchBreak`, undefined);
+      form.setValue(`${day}.jobs`, []);
+      form.setValue(`${day}.totalKilometers`, undefined);
+      form.setValue(`${day}.leaveType`, 'none');
+    } else {
+      form.setValue(`${day}.jobs`, [{ jobNo: '', location: '', kilometers: undefined }]);
+    }
+  };
 
   const otBreakdown = otPolicy && hours > 0 && otPolicy.appliesBy !== 'weekly' ? (() => {
     const ordinary = parseFloat(otPolicy.ordinaryDailyHours);
@@ -1045,9 +1077,16 @@ function DailyStep({
           <div>
             <CardTitle className="flex items-center gap-2">
               {DAY_LABELS[day]}
+              {isWeekend && (
+                <Badge variant="outline" data-testid={`badge-weekend-${day}`}>Weekend</Badge>
+              )}
               {dateLabel && <span className="text-sm font-normal text-muted-foreground">{dateLabel}</span>}
             </CardTitle>
-            <CardDescription>Enter your hours, jobs, and leave for this day</CardDescription>
+            <CardDescription>
+              {isWeekend && !workedFlag
+                ? 'Weekend day - no work recorded. Toggle below if you worked.'
+                : 'Enter your hours, jobs, and leave for this day'}
+            </CardDescription>
           </div>
           {hours > 0 && (
             <Badge variant={isLongShift ? "destructive" : "secondary"} data-testid={`badge-hours-${day}`}>
@@ -1055,133 +1094,163 @@ function DailyStep({
               {hours}h
             </Badge>
           )}
+          {isWeekend && !workedFlag && (
+            <Badge variant="secondary" data-testid={`badge-no-work-${day}`}>0h</Badge>
+          )}
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
-        {isLongShift && (
-          <div className="flex items-center gap-2 p-3 rounded-md bg-destructive/10 border border-destructive/20" data-testid={`warning-long-shift-${day}`}>
-            <AlertTriangle className="w-4 h-4 text-destructive shrink-0" />
-            <span className="text-sm">This shift exceeds {LONG_SHIFT_THRESHOLD} hours. Please verify the times are correct.</span>
-          </div>
-        )}
-
-        <FormField
-          control={form.control}
-          name={`${day}.leaveType`}
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>Status</FormLabel>
-              <Select onValueChange={field.onChange} value={field.value || 'none'}>
-                <FormControl>
-                  <SelectTrigger data-testid={`select-leave-${day}`}>
-                    <SelectValue />
-                  </SelectTrigger>
-                </FormControl>
-                <SelectContent>
-                  {LEAVE_TYPES.map((type) => (
-                    <SelectItem key={type.value} value={type.value}>
-                      {type.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </FormItem>
-          )}
-        />
-
-        <div className="grid grid-cols-2 gap-4">
-          <FormField
-            control={form.control}
-            name={`${day}.start`}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Start Time</FormLabel>
-                <FormControl>
-                  <Input type="time" {...field} data-testid={`input-start-${day}`} />
-                </FormControl>
-              </FormItem>
-            )}
-          />
-          <FormField
-            control={form.control}
-            name={`${day}.finish`}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Finish Time</FormLabel>
-                <FormControl>
-                  <Input type="time" {...field} data-testid={`input-finish-${day}`} />
-                </FormControl>
-              </FormItem>
-            )}
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-4">
-          <FormField
-            control={form.control}
-            name={`${day}.lunchBreak`}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Break (mins)</FormLabel>
-                <FormControl>
-                  <Input
-                    type="number"
-                    min="0"
-                    max="120"
-                    step="5"
-                    placeholder="0"
-                    {...field}
-                    value={field.value ?? ''}
-                    onChange={(e) => field.onChange(e.target.value ? parseInt(e.target.value) : undefined)}
-                    data-testid={`input-lunch-${day}`}
-                  />
-                </FormControl>
-              </FormItem>
-            )}
-          />
-          <FormField
-            control={form.control}
-            name={`${day}.hours`}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Total Hours</FormLabel>
-                <FormControl>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    {...field}
-                    value={field.value ?? ''}
-                    onChange={(e) => field.onChange(e.target.value)}
-                    readOnly
-                    className="bg-muted font-semibold"
-                    data-testid={`text-hours-${day}`}
-                  />
-                </FormControl>
-              </FormItem>
-            )}
-          />
-        </div>
-
-        {otBreakdown && (
-          <div className="flex items-center gap-2 p-3 rounded-md bg-amber-500/10 border border-amber-500/20" data-testid={`ot-breakdown-${day}`}>
-            <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-            <div className="flex items-center gap-2 flex-wrap text-sm">
-              <span>{otBreakdown.ordinaryHours}h ordinary</span>
-              {otBreakdown.otHoursBand1 > 0 && (
-                <Badge variant="secondary" data-testid={`badge-ot1-${day}`}>
-                  +{otBreakdown.otHoursBand1}h @ {otBreakdown.band1Multiplier}x
-                </Badge>
-              )}
-              {otBreakdown.otHoursBand2 > 0 && (
-                <Badge variant="destructive" data-testid={`badge-ot2-${day}`}>
-                  +{otBreakdown.otHoursBand2}h @ {otBreakdown.band2Multiplier}x
-                </Badge>
-              )}
+        {isWeekend && (
+          <div className="flex items-center justify-between gap-3 p-3 rounded-md bg-muted/50 border" data-testid={`weekend-toggle-container-${day}`}>
+            <div>
+              <label htmlFor={`worked-toggle-${day}`} className="text-sm font-medium cursor-pointer">
+                Worked this day?
+              </label>
+              <p className="text-xs text-muted-foreground">
+                {workedFlag ? 'Weekend work recorded - fill in your hours below' : 'Toggle on if you worked this weekend day'}
+              </p>
             </div>
+            <Switch
+              id={`worked-toggle-${day}`}
+              checked={workedFlag}
+              onCheckedChange={handleWorkedToggle}
+              data-testid={`switch-worked-${day}`}
+            />
           </div>
         )}
 
-        <Separator />
+        {isWeekend && !workedFlag ? (
+          <div className="text-center py-6 text-muted-foreground" data-testid={`weekend-rest-message-${day}`}>
+            <Calendar className="w-8 h-8 mx-auto mb-2 opacity-40" />
+            <p className="text-sm">No work recorded for this day</p>
+            <p className="text-xs mt-1">Hours: 0</p>
+          </div>
+        ) : (
+          <>
+            {isLongShift && (
+              <div className="flex items-center gap-2 p-3 rounded-md bg-destructive/10 border border-destructive/20" data-testid={`warning-long-shift-${day}`}>
+                <AlertTriangle className="w-4 h-4 text-destructive shrink-0" />
+                <span className="text-sm">This shift exceeds {LONG_SHIFT_THRESHOLD} hours. Please verify the times are correct.</span>
+              </div>
+            )}
+
+            <FormField
+              control={form.control}
+              name={`${day}.leaveType`}
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Status</FormLabel>
+                  <Select onValueChange={field.onChange} value={field.value || 'none'}>
+                    <FormControl>
+                      <SelectTrigger data-testid={`select-leave-${day}`}>
+                        <SelectValue />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      {LEAVE_TYPES.map((type) => (
+                        <SelectItem key={type.value} value={type.value}>
+                          {type.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </FormItem>
+              )}
+            />
+
+            <div className="grid grid-cols-2 gap-4">
+              <FormField
+                control={form.control}
+                name={`${day}.start`}
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Start Time</FormLabel>
+                    <FormControl>
+                      <Input type="time" {...field} data-testid={`input-start-${day}`} />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name={`${day}.finish`}
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Finish Time</FormLabel>
+                    <FormControl>
+                      <Input type="time" {...field} data-testid={`input-finish-${day}`} />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <FormField
+                control={form.control}
+                name={`${day}.lunchBreak`}
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Break (mins)</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="number"
+                        min="0"
+                        max="120"
+                        step="5"
+                        placeholder="0"
+                        {...field}
+                        value={field.value ?? ''}
+                        onChange={(e) => field.onChange(e.target.value ? parseInt(e.target.value) : undefined)}
+                        data-testid={`input-lunch-${day}`}
+                      />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name={`${day}.hours`}
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Total Hours</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        {...field}
+                        value={field.value ?? ''}
+                        onChange={(e) => field.onChange(e.target.value)}
+                        readOnly
+                        className="bg-muted font-semibold"
+                        data-testid={`text-hours-${day}`}
+                      />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            {otBreakdown && (
+              <div className="flex items-center gap-2 p-3 rounded-md bg-amber-500/10 border border-amber-500/20" data-testid={`ot-breakdown-${day}`}>
+                <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                <div className="flex items-center gap-2 flex-wrap text-sm">
+                  <span>{otBreakdown.ordinaryHours}h ordinary</span>
+                  {otBreakdown.otHoursBand1 > 0 && (
+                    <Badge variant="secondary" data-testid={`badge-ot1-${day}`}>
+                      +{otBreakdown.otHoursBand1}h @ {otBreakdown.band1Multiplier}x
+                    </Badge>
+                  )}
+                  {otBreakdown.otHoursBand2 > 0 && (
+                    <Badge variant="destructive" data-testid={`badge-ot2-${day}`}>
+                      +{otBreakdown.otHoursBand2}h @ {otBreakdown.band2Multiplier}x
+                    </Badge>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <Separator />
 
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -1375,6 +1444,28 @@ function DailyStep({
             );
           }}
         />
+        </>
+        )}
+
+        {isWeekend && !workedFlag && (
+          <FormField
+            control={form.control}
+            name={`${day}.comments`}
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Notes (optional)</FormLabel>
+                <FormControl>
+                  <Textarea
+                    {...field}
+                    rows={2}
+                    data-testid={`input-comments-${day}`}
+                    placeholder="Optional notes for this weekend day..."
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+        )}
       </CardContent>
     </Card>
   );
@@ -1466,6 +1557,8 @@ function ReviewStep({
             const leaveLabel = LEAVE_TYPES.find(lt => lt.value === leaveType)?.label;
             const isLongShift = hours > LONG_SHIFT_THRESHOLD;
             const hasJobs = entry?.jobs?.filter((j: any) => j.jobNo || j.location).length > 0;
+            const isWeekend = isWeekendDay(day);
+            const weekendNotWorked = isWeekend && entry?.workedFlag === false;
 
             return (
               <div
@@ -1477,19 +1570,27 @@ function ReviewStep({
                 <div className="flex items-center gap-3">
                   <span className="text-sm font-medium w-12">{DAY_SHORT_LABELS[day]}</span>
                   <div className="flex flex-col">
-                    {entry?.start && entry?.finish && (
-                      <span className="text-xs text-muted-foreground">{entry.start} - {entry.finish}</span>
-                    )}
-                    {hasJobs && (
-                      <span className="text-xs text-muted-foreground">
-                        {entry.jobs.filter((j: any) => j.jobNo).map((j: any) => j.jobNo).join(', ')}
-                      </span>
+                    {weekendNotWorked ? (
+                      <span className="text-xs text-muted-foreground">Weekend - not worked</span>
+                    ) : (
+                      <>
+                        {entry?.start && entry?.finish && (
+                          <span className="text-xs text-muted-foreground">{entry.start} - {entry.finish}</span>
+                        )}
+                        {hasJobs && (
+                          <span className="text-xs text-muted-foreground">
+                            {entry.jobs.filter((j: any) => j.jobNo).map((j: any) => j.jobNo).join(', ')}
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
                   {isLongShift && <AlertTriangle className="w-3 h-3 text-destructive" />}
-                  {hours > 0 ? (
+                  {weekendNotWorked ? (
+                    <Badge variant="outline">0h</Badge>
+                  ) : hours > 0 ? (
                     <Badge variant={isLongShift ? "destructive" : "secondary"}>{hours}h</Badge>
                   ) : leaveType && leaveType !== 'none' ? (
                     <Badge variant="outline">{leaveLabel}</Badge>

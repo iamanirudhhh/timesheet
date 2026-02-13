@@ -399,6 +399,14 @@ export const jobEntrySchema = z.object({
 
 export type JobEntry = z.infer<typeof jobEntrySchema>;
 
+// Day type enum for weekend recognition
+export const DAY_TYPE = {
+  WEEKDAY: 'weekday',
+  SATURDAY: 'saturday',
+  SUNDAY: 'sunday',
+  PUBLIC_HOLIDAY: 'public_holiday',
+} as const;
+
 // Daily entry type (for JSON fields)
 export const dailyEntrySchema = z.object({
   start: z.string().optional(),
@@ -411,6 +419,8 @@ export const dailyEntrySchema = z.object({
   leaveType: z.enum(['none', 'sick', 'annual', 'personal', 'rdo', 'other']).optional(),
   headSupervisorUserId: z.string().optional(),
   headSupervisorName: z.string().optional(),
+  dayType: z.enum(['weekday', 'saturday', 'sunday', 'public_holiday']).optional(),
+  workedFlag: z.boolean().optional(),
 });
 
 export type DailyEntry = z.infer<typeof dailyEntrySchema>;
