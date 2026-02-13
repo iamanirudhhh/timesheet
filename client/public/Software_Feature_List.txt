@@ -1,0 +1,432 @@
+PRESTIGE PLUMBING & DRAINS
+TIMESHEET MANAGEMENT SYSTEM
+COMPLETE FEATURE LIST
+========================================
+
+
+1. USER ROLES
+----------------------------------------
+- Employee: Submit own timesheets, view own history, respond to admin edits
+- Foreman: Approve/reject assigned employees' timesheets
+- Administrator: Manage all timesheets, users, jobs, exports, compliance
+- Principal Admin: Full system control including overrides, permissions, policies
+
+
+2. AUTHENTICATION
+----------------------------------------
+- Login via Replit Auth (OpenID Connect)
+- Session stored in PostgreSQL database
+- Role-based access control on every action
+
+
+3. TIMESHEET WIZARD (Step-by-Step Form)
+----------------------------------------
+- Step 0: Employee name + week ending date (Sundays only, auto-snaps)
+- Steps 1-7: One page per day (Monday through Sunday)
+- Step 8: Review everything, attach files, sign, and submit
+- Visual progress indicator showing current step
+- Previous/Next navigation buttons
+- Validation before moving to the next step
+
+
+4. DAILY ENTRY FIELDS (each day)
+----------------------------------------
+- Leave type (None, Sick, Annual, RDO, Public Holiday, Leave Without Pay, Workers Comp)
+- Start time
+- Finish time
+- Hours worked (auto-calculated or manual)
+- Multiple jobs per day, each with:
+  - Job number (with auto-complete lookup from job database)
+  - Location/address (with Google Maps address suggestions)
+  - Notes
+- Distance calculation between addresses (Google Maps)
+- Total kilometres for the day
+- File attachments (receipts, photos, certificates)
+
+
+5. WEEKLY SUMMARY
+----------------------------------------
+- Week reason (required if any day has leave)
+- Week reason notes (required if reason is "Other")
+- Comments
+- Productivity notes
+- Auto-calculated total hours
+- Auto-calculated total kilometres
+- Live overtime badges showing ordinary/OT1/OT2 breakdown
+
+
+6. SUBMISSION REQUIREMENTS
+----------------------------------------
+- Employee declaration checkbox (legal text from active declaration version)
+- Signature (draw with finger/mouse or type)
+- All required fields completed
+- Week ending date must be a Sunday
+
+
+7. SUBMISSION PROTECTIONS
+----------------------------------------
+- Duplicate prevention: Cannot submit two timesheets for the same week
+- Double-click guard: 10-second lock prevents rapid duplicate clicks
+- Sunday enforcement on both frontend and backend
+
+
+8. DRAFT AUTO-SAVE
+----------------------------------------
+- Save timesheet as draft at any time
+- Resume and edit drafts before submitting
+
+
+9. TIMESHEET STATUSES & WORKFLOW
+----------------------------------------
+- Draft: Saved but not submitted
+- Submitted: Awaiting review
+- Foreman Approved: Foreman approved, awaiting admin
+- Approved: Fully approved
+- Rejected: Sent back with reason, employee can resubmit
+- Pending Edit Approval: Admin made changes, awaiting employee acknowledgement
+- Locked: Frozen for payroll, no further changes
+
+Flow: Draft > Submitted > Foreman Approved > Approved > Locked
+At any stage it can be Rejected back to the employee.
+
+
+10. ADMIN EDIT RE-APPROVAL CHAIN
+----------------------------------------
+- Admin edits an approved timesheet
+- Status changes to "Pending Edit Approval"
+- Employee reviews and accepts or rejects the changes
+- If accepted: resets to "Submitted" so foreman must re-approve
+- If rejected: reverts to "Approved" with original data
+
+
+11. FOREMAN FEATURES
+----------------------------------------
+- Foreman inbox showing submitted timesheets from assigned employees
+- View full timesheet details (expandable daily entries)
+- Approve timesheet (sets to "Foreman Approved")
+- Reject timesheet (requires reason, sends back to employee)
+- List of assigned employees
+
+
+12. ADMIN DASHBOARD
+----------------------------------------
+Tabs:
+- Overview: Pending count, workforce stats, recent submissions
+- Timesheets: All timesheets with filtering and actions
+- Users: User list with role badges, enable/disable
+- Jobs: Job file management
+- Compliance: Active flags and violations
+
+
+13. ADMIN TIMESHEET ACTIONS
+----------------------------------------
+- View all timesheets across all users
+- View pending timesheets only
+- Approve individual timesheet
+- Reject individual timesheet (with reason)
+- Edit timesheet (triggers re-approval chain)
+- Lock timesheet for payroll
+- Bulk approve multiple timesheets
+- Bulk reject multiple timesheets
+- Bulk lock multiple timesheets
+- If edit introduces leave days, week reason is required
+
+
+14. USER MANAGEMENT (Admin)
+----------------------------------------
+- List all users
+- Change user role (Principal only)
+- Enable/disable user accounts
+- Assign employees to a foreman
+- Set apprentice details
+- View user file (requires permission)
+
+
+15. JOB FILE MANAGEMENT
+----------------------------------------
+- List all jobs
+- Create job (number, address, client, contact, supervisor, notes)
+- Edit job details
+- Deactivate job
+- Employees can search/lookup jobs when filling timesheets
+
+
+16. ADMIN FLAGS
+----------------------------------------
+- Auto-created flags for issues needing attention:
+  - Missing foreman configuration
+  - Apprentice supervisor missing
+  - Apprentice hours mismatch
+  - Apprentice supervisor not found
+- View and resolve flags
+
+
+17. WORKFORCE SUMMARY
+----------------------------------------
+- Total employees, active count
+- Submissions this week/month
+- Pending approvals count
+- Average hours per employee
+
+
+18. PRINCIPAL ADMIN - FORCE ACTIONS
+----------------------------------------
+- Force approve (bypass normal workflow)
+- Force unlock (unlock a locked timesheet)
+- Override (directly set any field or status)
+
+
+19. PERMISSIONS SYSTEM (Principal Only)
+----------------------------------------
+- Grant or revoke individual permissions per user
+- Apply role templates (saved bundles of permissions)
+
+Available permissions:
+  Account & Access:
+  - Create users
+  - Disable users
+  - Reset passwords
+  - Change user roles
+  - Set employment dates
+
+  Timesheet:
+  - Submit timesheets
+  - Edit own timesheets
+  - Edit submitted timesheets
+  - Edit approved timesheets
+  - Approve timesheets
+  - Reject timesheets
+  - Lock timesheets
+
+  Legal / Approval:
+  - Bypass user approval
+  - View audit logs
+  - Export audit logs
+
+  Export & Distribution:
+  - Export timesheets (CSV)
+  - Export timesheets (PDF)
+  - Export payroll (CSV)
+
+  Admin:
+  - Manage compliance rules
+  - View admin flags
+  - Resolve admin flags
+  - Manage declarations
+  - Manage Xero integration
+  - View user files
+  - Manage jobs
+
+
+20. ROLE TEMPLATES
+----------------------------------------
+- Create saved bundles of permissions
+- Edit and delete templates
+- Apply a template to a user in one click
+
+
+21. DECLARATION VERSIONING
+----------------------------------------
+- Legal text employees must agree to when submitting
+- Principal can update the wording
+- New version created each time (old versions preserved)
+
+
+22. REMINDER SYSTEM
+----------------------------------------
+- Multiple independent reminder schedules
+- Each schedule has: name, days of week, time, timezone (default Australia/Sydney)
+- Target: all employees or specific users
+- Escalation option (escalate to admin if no response)
+- Template types: Standard, Strict, Payroll
+- Start/stop/run scheduler manually
+- View sent reminder history
+- Email providers: SMTP, SendGrid, Resend, or none (log only)
+
+
+23. COMPLIANCE RULES
+----------------------------------------
+- Rule types: break time, overtime daily, overtime weekly, shift length, long shift no break
+- Each rule has: name, description, threshold (hours), action (flag/warn/block)
+- Enable/disable rules
+- Violations logged and can be acknowledged by admins
+
+
+24. OVERTIME RULES ENGINE
+----------------------------------------
+Overtime Policies:
+- Policy name
+- Ordinary daily hours (default 8)
+- OT Band 1 hours (default 2)
+- OT Band 1 multiplier (default 1.5x)
+- OT Band 2 multiplier (default 2.0x)
+- Minimum shift hours (optional)
+- Rounding increment (default 0.25)
+- Applies by: daily or weekly
+- Effective from date
+- Policy notes
+
+Employee Pay Profiles:
+- Links an employee to an overtime policy
+- Sets their base hourly rate (e.g. $55/hr)
+- Award tag and agreement tag
+- Effective from/to dates
+
+How Overtime Calculation Works:
+- If hours below minimum shift, bump up to minimum
+- Round hours to nearest increment (e.g. 0.25)
+- First 8 hours = ordinary rate
+- Next 2 hours = base rate x 1.5 (OT Band 1)
+- Everything beyond = base rate x 2.0 (OT Band 2)
+- Weekly totals = sum of all 7 daily breakdowns
+
+Live OT Badges:
+- Show ordinary/OT1/OT2 breakdown in real time as hours are entered
+
+Policy Snapshots:
+- OT policy settings saved with each submitted timesheet for historical accuracy
+
+
+25. EXPORT FEATURES
+----------------------------------------
+Individual Export:
+- CSV: header info + daily rows + OT breakdown
+- PDF: formatted with all details, declaration, timestamps
+
+Bulk Export (Admin):
+- Payroll CSV: multi-employee with OT breakdown columns
+- Combined PDF: one page per timesheet
+- Default to Approved-only (can override)
+
+Payroll CSV columns:
+- Employee name, week ending, status
+- Daily hours (Mon-Sun)
+- Total hours
+- Ordinary hours, OT1 hours, OT1 pay, OT2 hours, OT2 pay, total pay
+- Policy name, approved by, approved at, comments
+
+Audit Log Export:
+- CSV format with optional date range filtering
+
+
+26. XERO INTEGRATION
+----------------------------------------
+- Link employees to Xero employee IDs
+- Map timesheet categories to Xero earnings rates
+- Check payroll readiness
+- Export approved timesheets to Xero format
+- View export history
+
+
+27. DISTANCE & TRAVEL
+----------------------------------------
+- Calculate distance between addresses using Google Maps
+- Returns kilometres and estimated travel time
+- Results cached to avoid repeat API calls
+
+
+28. USER FILE & EMPLOYMENT HISTORY
+----------------------------------------
+- View any employee's complete record:
+  - Personal details, role, employment type, pay category
+  - Employment dates
+  - Xero linking status
+  - Timesheet history
+  - Audit log entries
+  - Current permissions
+- Employment summary with aggregate statistics
+
+
+29. TIMESHEET HISTORY (Employee View)
+----------------------------------------
+- View own past timesheets grouped by year and month
+- Status badges on each timesheet
+- Expand to see full details
+- Download individual CSV or PDF
+- Reminders for missing/overdue/rejected timesheets (last 4 weeks)
+
+
+30. SECURITY
+----------------------------------------
+- Duplicate submission prevention
+- Double-click guard (10-second lock)
+- Access control (employees see own only, foremen see team, admins see all)
+- CSRF protection on all data-changing actions
+- Rate limiting on API requests
+- Security headers (Helmet)
+- Role-based access checks on every action
+- Sunday-only week ending dates enforced frontend and backend
+
+
+31. AUDIT LOGGING
+----------------------------------------
+Every action is recorded:
+- Timesheet: created, saved, submitted, approved, rejected, edited, locked, unlocked
+- User: created, updated, disabled, enabled, role changed
+- Permission: granted, revoked
+- Export: CSV, PDF, payroll
+- Compliance: rule created/updated, violation flagged/acknowledged
+- Reminder: sent, escalated, settings updated
+- Other: declaration created, job created/updated/disabled, template applied, bulk actions
+
+Each entry records: who, what, when, what changed, IP address, browser info
+
+
+32. FILE ATTACHMENTS
+----------------------------------------
+- Upload receipts, photos, certificates
+- Supported: PDF, JPG, JPEG, PNG, GIF, HEIC
+- Maximum 10 files per timesheet
+- Stored in secure cloud storage
+
+
+33. SIGNATURE CAPTURE
+----------------------------------------
+- Draw mode (finger/mouse on canvas)
+- Type mode (typed name as signature)
+- Required for submission
+
+
+34. DATABASE TABLES
+----------------------------------------
+- Sessions (login persistence)
+- Users (employee records, roles, Xero links)
+- Permissions (per-user access)
+- Audit Logs (action history)
+- Timesheets (weekly records with daily entries)
+- Settings (system config)
+- Xero Pay Item Mappings
+- Xero Export Logs
+- Compliance Rules
+- Compliance Violations
+- Admin Flags
+- Reminder Logs
+- Reminder Schedules
+- Jobs (job file records)
+- Distance Cache
+- Role Templates
+- Declaration Versions
+- Overtime Policies
+- Employee Pay Profiles
+
+
+35. SEED DATA / TEST PACK
+----------------------------------------
+Creates test users:
+- PA_1: Principal Admin
+- AD_1: Administrator
+- FM_A: Foreman (has TR_1 and AP_1 assigned)
+- TR_1: Tradesperson at $55/hr
+- AP_1: Apprentice at $28/hr
+- Default Test Policy: 8h ordinary, 2h OT1 at 1.5x, remainder at 2.0x, 0.25 rounding
+
+
+36. PAGES
+----------------------------------------
+- Landing page (login button if not logged in)
+- Timesheet wizard (main form for employees)
+- Timesheet history (/history)
+- Foreman inbox (/foreman)
+- Admin dashboard (/admin)
+- Principal dashboard (/principal)
+- User file browser (/user-file)
