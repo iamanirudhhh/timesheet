@@ -893,7 +893,9 @@ export default function AdminDashboard() {
                           return (
                             <TableRow key={u.id} data-testid={`row-user-${u.id}`}>
                               <TableCell className="font-medium">
-                                {u.firstName} {u.lastName}
+                                <Link href={`/admin/users/${u.id}`} data-testid={`link-user-profile-${u.id}`}>
+                                  {u.firstName} {u.lastName}
+                                </Link>
                               </TableCell>
                               <TableCell>{u.email}</TableCell>
                               <TableCell>

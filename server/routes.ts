@@ -3914,6 +3914,411 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ═══════════════════════════════════════════════════════════════
+  // USER PROFILE DASHBOARD ENDPOINTS
+  // ═══════════════════════════════════════════════════════════════
+
+  app.get('/api/admin/users/:id/summary', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const targetUserId = req.params.id;
+      const range = (req.query.range as string) || 'FY';
+
+      const targetUser = await storage.getUser(targetUserId);
+      if (!targetUser) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      const now = new Date();
+      let fromDate: Date;
+      if (range === '12M') {
+        fromDate = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
+      } else if (range === 'YTD') {
+        fromDate = new Date(now.getFullYear(), 0, 1);
+      } else {
+        const fyStartMonth = 6;
+        const fyYear = now.getMonth() >= fyStartMonth ? now.getFullYear() : now.getFullYear() - 1;
+        fromDate = new Date(fyYear, fyStartMonth, 1);
+      }
+
+      const fromDateStr = fromDate.toISOString().split('T')[0];
+      const userTimesheets = await storage.getTimesheetsByUser(targetUserId);
+      const filtered = userTimesheets.filter(t => {
+        if (!t.weekEnding) return false;
+        return t.weekEnding >= fromDateStr && (t.status === 'submitted' || t.status === 'foreman_approved' || t.status === 'approved' || t.status === 'locked');
+      });
+
+      let totalHours = 0, ordinaryHours = 0, ot1Hours = 0, ot2Hours = 0;
+      let annualLeaveDays = 0, sickLeaveDays = 0, rdoDays = 0, personalLeaveDays = 0, unpaidLeaveDays = 0, publicHolidayDays = 0;
+      let totalKilometers = 0;
+      let submissionCount = filtered.length;
+      let rejectionCount = 0, editAckCount = 0;
+
+      const dayKeys = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
+
+      for (const ts of filtered) {
+        totalHours += parseFloat(String(ts.totalHours || 0));
+        totalKilometers += parseFloat(String(ts.totalKilometers || 0));
+
+        if (ts.rejectedAt) rejectionCount++;
+        if (ts.editApprovedAt) editAckCount++;
+
+        const breakdown = ts.payBreakdown as any;
+        if (breakdown) {
+          ordinaryHours += breakdown.ordinaryHours || 0;
+          ot1Hours += breakdown.otHoursBand1 || 0;
+          ot2Hours += breakdown.otHoursBand2 || 0;
+        } else {
+          ordinaryHours += totalHours;
+        }
+
+        for (const day of dayKeys) {
+          const entry = (ts as any)[day] as any;
+          if (!entry) continue;
+          const lt = entry.leaveType;
+          if (lt === 'annual') annualLeaveDays++;
+          else if (lt === 'sick') sickLeaveDays++;
+          else if (lt === 'rdo') rdoDays++;
+          else if (lt === 'personal') personalLeaveDays++;
+          else if (lt === 'unpaid') unpaidLeaveDays++;
+          if (entry.dayType === 'public_holiday') publicHolidayDays++;
+        }
+      }
+
+      const complianceFlags = await storage.getAdminFlags({ status: 'open' });
+      const userFlags = complianceFlags.filter(f => f.userId === targetUserId);
+
+      const payProfile = await storage.getActivePayProfileForUser(targetUserId);
+      let policyInfo = null;
+      if (payProfile) {
+        const policy = await storage.getOvertimePolicyById(payProfile.overtimePolicyId);
+        policyInfo = {
+          baseRate: payProfile.baseHourlyRate,
+          policyName: policy?.policyName || 'Unknown',
+        };
+      }
+
+      res.json({
+        user: {
+          id: targetUser.id,
+          firstName: targetUser.firstName,
+          lastName: targetUser.lastName,
+          email: targetUser.email,
+          role: targetUser.role,
+          isApprentice: targetUser.isApprentice,
+          employmentType: targetUser.employmentType,
+          isActive: targetUser.isActive,
+          foremanUserId: targetUser.foremanUserId,
+          employmentStartDate: targetUser.employmentStartDate,
+          productivityEnabled: targetUser.productivityEnabled,
+        },
+        range,
+        fromDate: fromDateStr,
+        totals: {
+          totalHours: Math.round(totalHours * 100) / 100,
+          ordinaryHours: Math.round(ordinaryHours * 100) / 100,
+          ot1Hours: Math.round(ot1Hours * 100) / 100,
+          ot2Hours: Math.round(ot2Hours * 100) / 100,
+          totalKilometers: Math.round(totalKilometers * 100) / 100,
+          submissionCount,
+          rejectionCount,
+          editAckCount,
+          openFlags: userFlags.length,
+        },
+        leave: {
+          annualLeaveDays,
+          sickLeaveDays,
+          rdoDays,
+          personalLeaveDays,
+          unpaidLeaveDays,
+          publicHolidayDays,
+        },
+        payProfile: policyInfo,
+      });
+    } catch (error) {
+      console.error("Error fetching user summary:", error);
+      res.status(500).json({ message: "Failed to fetch user summary" });
+    }
+  });
+
+  app.get('/api/admin/users/:id/timeline', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const targetUserId = req.params.id;
+      const from = req.query.from as string | undefined;
+      const to = req.query.to as string | undefined;
+      const filter = req.query.filter as string | undefined;
+
+      const targetUser = await storage.getUser(targetUserId);
+      if (!targetUser) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      const events: Array<{
+        id: string;
+        eventType: string;
+        eventDate: string;
+        summaryText: string;
+        severity: 'INFO' | 'WARN' | 'HIGH';
+        category: string;
+        relatedEntityType?: string;
+        relatedEntityId?: string;
+      }> = [];
+
+      const auditLogs = await storage.getAuditLogs({ userId: targetUserId, limit: 500 });
+      for (const log of auditLogs) {
+        if (!log.createdAt) continue;
+        const dateStr = new Date(log.createdAt).toISOString();
+
+        if (from && dateStr < from) continue;
+        if (to && dateStr > to + 'T23:59:59') continue;
+
+        let category = 'admin';
+        let severity: 'INFO' | 'WARN' | 'HIGH' = 'INFO';
+        let summaryText = log.action.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+
+        if (log.action.includes('submitted')) {
+          category = 'submission';
+          summaryText = `Timesheet Submitted`;
+        } else if (log.action.includes('approved') || log.action.includes('foreman_approved')) {
+          category = 'approval';
+          summaryText = `Timesheet Approved`;
+        } else if (log.action.includes('rejected')) {
+          category = 'admin';
+          severity = 'WARN';
+          const details = log.details as any;
+          summaryText = `Timesheet Rejected${details?.reason ? ` — ${details.reason}` : ''}`;
+        } else if (log.action.includes('edited') || log.action.includes('edit_requested')) {
+          category = 'admin';
+          severity = 'WARN';
+          summaryText = `Admin Edit`;
+          const details = log.details as any;
+          if (details?.reason) summaryText += ` — ${details.reason}`;
+        } else if (log.action.includes('locked')) {
+          category = 'admin';
+          summaryText = `Timesheet Locked`;
+        } else if (log.action.includes('edit_approved')) {
+          category = 'approval';
+          summaryText = `Edit Acknowledged (Accepted)`;
+        } else if (log.action.includes('edit_rejected')) {
+          category = 'admin';
+          severity = 'WARN';
+          summaryText = `Edit Acknowledged (Rejected)`;
+        } else if (log.action.includes('reminder')) {
+          category = 'reminder';
+          summaryText = `Reminder Sent`;
+        } else if (log.action.includes('flag') || log.action.includes('violation')) {
+          category = 'compliance';
+          severity = 'HIGH';
+          summaryText = log.action.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+        }
+
+        events.push({
+          id: log.id,
+          eventType: log.action,
+          eventDate: dateStr,
+          summaryText,
+          severity,
+          category,
+          relatedEntityType: log.timesheetId ? 'timesheet' : undefined,
+          relatedEntityId: log.timesheetId || undefined,
+        });
+      }
+
+      const userTimesheets = await storage.getTimesheetsByUser(targetUserId);
+      const dayKeys = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
+      const dayOffsets: Record<string, number> = { monday: 6, tuesday: 5, wednesday: 4, thursday: 3, friday: 2, saturday: 1, sunday: 0 };
+
+      for (const ts of userTimesheets) {
+        if (!ts.weekEnding) continue;
+        if (ts.status === 'draft') continue;
+
+        for (const day of dayKeys) {
+          const entry = (ts as any)[day] as any;
+          if (!entry) continue;
+
+          const weDate = new Date(ts.weekEnding + 'T00:00:00');
+          const dayDate = new Date(weDate);
+          dayDate.setDate(dayDate.getDate() - dayOffsets[day]);
+          const dayDateStr = dayDate.toISOString().split('T')[0];
+
+          if (from && dayDateStr < from) continue;
+          if (to && dayDateStr > to) continue;
+
+          const lt = entry.leaveType;
+          if (lt && lt !== 'none') {
+            const leaveLabels: Record<string, string> = {
+              sick: 'Sick Leave', annual: 'Annual Leave', personal: 'Personal Leave',
+              rdo: 'RDO', unpaid: 'Unpaid Leave', other: 'Other Leave'
+            };
+            const hours = entry.hours || 0;
+            events.push({
+              id: `leave-${ts.id}-${day}`,
+              eventType: 'LEAVE_TAKEN',
+              eventDate: dayDateStr + 'T00:00:00.000Z',
+              summaryText: `${leaveLabels[lt] || lt} — ${hours}h`,
+              severity: 'INFO',
+              category: 'leave',
+              relatedEntityType: 'timesheet',
+              relatedEntityId: ts.id,
+            });
+          }
+
+          const hours = parseFloat(String(entry.hours || 0));
+          if (hours > 0) {
+            const breakdown = ts.payBreakdown as any;
+            const hasOT = breakdown && (breakdown.otHoursBand1 > 0 || breakdown.otHoursBand2 > 0);
+            if (hasOT && hours > 8) {
+              const otHours = Math.max(0, hours - 8);
+              events.push({
+                id: `ot-${ts.id}-${day}`,
+                eventType: 'OVERTIME_WORKED',
+                eventDate: dayDateStr + 'T00:00:00.000Z',
+                summaryText: `OT Worked — ${otHours.toFixed(1)}h`,
+                severity: 'INFO',
+                category: 'overtime',
+                relatedEntityType: 'timesheet',
+                relatedEntityId: ts.id,
+              });
+            }
+          }
+        }
+      }
+
+      const adminFlagsData = await storage.getAdminFlags();
+      const userAdminFlags = adminFlagsData.filter(f => f.userId === targetUserId || f.targetUserId === targetUserId);
+      for (const flag of userAdminFlags) {
+        if (!flag.createdAt) continue;
+        const dateStr = new Date(flag.createdAt).toISOString();
+        if (from && dateStr < from) continue;
+        if (to && dateStr > to + 'T23:59:59') continue;
+
+        const details = flag.details as any;
+        events.push({
+          id: `flag-${flag.id}`,
+          eventType: flag.status === 'resolved' ? 'FLAG_RESOLVED' : 'FLAG_CREATED',
+          eventDate: dateStr,
+          summaryText: details?.message || flag.flagType.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()),
+          severity: flag.status === 'open' ? 'HIGH' : 'WARN',
+          category: 'compliance',
+          relatedEntityType: flag.timesheetId ? 'timesheet' : undefined,
+          relatedEntityId: flag.timesheetId || undefined,
+        });
+      }
+
+      if (filter) {
+        const filtered = events.filter(e => e.category === filter);
+        filtered.sort((a, b) => b.eventDate.localeCompare(a.eventDate));
+        return res.json({ events: filtered });
+      }
+
+      events.sort((a, b) => b.eventDate.localeCompare(a.eventDate));
+      res.json({ events });
+    } catch (error) {
+      console.error("Error fetching user timeline:", error);
+      res.status(500).json({ message: "Failed to fetch user timeline" });
+    }
+  });
+
+  app.get('/api/admin/users/:id/charts', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const targetUserId = req.params.id;
+      const range = (req.query.range as string) || 'FY';
+
+      const targetUser = await storage.getUser(targetUserId);
+      if (!targetUser) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      const now = new Date();
+      let fromDate: Date;
+      if (range === '12M') {
+        fromDate = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
+      } else if (range === 'YTD') {
+        fromDate = new Date(now.getFullYear(), 0, 1);
+      } else {
+        const fyStartMonth = 6;
+        const fyYear = now.getMonth() >= fyStartMonth ? now.getFullYear() : now.getFullYear() - 1;
+        fromDate = new Date(fyYear, fyStartMonth, 1);
+      }
+
+      const fromDateStr = fromDate.toISOString().split('T')[0];
+      const userTimesheets = await storage.getTimesheetsByUser(targetUserId);
+      const filtered = userTimesheets.filter(t => {
+        if (!t.weekEnding) return false;
+        return t.weekEnding >= fromDateStr && (t.status === 'submitted' || t.status === 'foreman_approved' || t.status === 'approved' || t.status === 'locked');
+      });
+
+      const dayKeys = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
+      const dayOffsets: Record<string, number> = { monday: 6, tuesday: 5, wednesday: 4, thursday: 3, friday: 2, saturday: 1, sunday: 0 };
+
+      const monthlyLeave: Record<string, { annual: number; sick: number; rdo: number; personal: number; unpaid: number; publicHoliday: number }> = {};
+      const weeklyOT: Record<string, { ot1: number; ot2: number; ordinary: number }> = {};
+
+      for (const ts of filtered) {
+        if (!ts.weekEnding) continue;
+
+        const weekKey = ts.weekEnding;
+        if (!weeklyOT[weekKey]) weeklyOT[weekKey] = { ot1: 0, ot2: 0, ordinary: 0 };
+
+        const breakdown = ts.payBreakdown as any;
+        if (breakdown) {
+          weeklyOT[weekKey].ordinary += breakdown.ordinaryHours || 0;
+          weeklyOT[weekKey].ot1 += breakdown.otHoursBand1 || 0;
+          weeklyOT[weekKey].ot2 += breakdown.otHoursBand2 || 0;
+        } else {
+          weeklyOT[weekKey].ordinary += parseFloat(String(ts.totalHours || 0));
+        }
+
+        for (const day of dayKeys) {
+          const entry = (ts as any)[day] as any;
+          if (!entry) continue;
+
+          const weDate = new Date(ts.weekEnding + 'T00:00:00');
+          const dayDate = new Date(weDate);
+          dayDate.setDate(dayDate.getDate() - dayOffsets[day]);
+          const monthKey = `${dayDate.getFullYear()}-${String(dayDate.getMonth() + 1).padStart(2, '0')}`;
+
+          if (!monthlyLeave[monthKey]) monthlyLeave[monthKey] = { annual: 0, sick: 0, rdo: 0, personal: 0, unpaid: 0, publicHoliday: 0 };
+
+          const lt = entry.leaveType;
+          if (lt === 'annual') monthlyLeave[monthKey].annual++;
+          else if (lt === 'sick') monthlyLeave[monthKey].sick++;
+          else if (lt === 'rdo') monthlyLeave[monthKey].rdo++;
+          else if (lt === 'personal') monthlyLeave[monthKey].personal++;
+          else if (lt === 'unpaid') monthlyLeave[monthKey].unpaid++;
+          if (entry.dayType === 'public_holiday') monthlyLeave[monthKey].publicHoliday++;
+        }
+      }
+
+      const leaveChart = Object.entries(monthlyLeave)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([month, data]) => ({ month, ...data }));
+
+      const otChart = Object.entries(weeklyOT)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([weekEnding, data]) => ({
+          weekEnding,
+          ordinary: Math.round(data.ordinary * 100) / 100,
+          ot1: Math.round(data.ot1 * 100) / 100,
+          ot2: Math.round(data.ot2 * 100) / 100,
+        }));
+
+      const workPatterns = {
+        averageWeeklyHours: filtered.length > 0 ? Math.round(filtered.reduce((s, t) => s + parseFloat(String(t.totalHours || 0)), 0) / filtered.length * 100) / 100 : 0,
+        weeksWithOT: filtered.filter(t => {
+          const b = t.payBreakdown as any;
+          return b && ((b.otHoursBand1 || 0) > 0 || (b.otHoursBand2 || 0) > 0);
+        }).length,
+        totalWeeks: filtered.length,
+        averageKmPerWeek: filtered.length > 0 ? Math.round(filtered.reduce((s, t) => s + parseFloat(String(t.totalKilometers || 0)), 0) / filtered.length * 100) / 100 : 0,
+      };
+
+      res.json({ leaveChart, otChart, workPatterns });
+    } catch (error) {
+      console.error("Error fetching user charts:", error);
+      res.status(500).json({ message: "Failed to fetch user charts" });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════════
   // SEED DATA ENDPOINT (Dev/Test only)
   // ═══════════════════════════════════════════════════════════════
   app.post('/api/admin/seed-test-data', isAuthenticated, isPrincipalAdmin, async (req: any, res) => {

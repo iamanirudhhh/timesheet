@@ -1,0 +1,278 @@
+Replit TODO — Admin “User Profile Overview” (Colour-Coded Dashboard)
+1) New Feature: User Profile Dashboard (Admin Click)
+UX entry points
+
+ In Admin → Users table, make each user row clickable
+
+ Clicking a user opens: /admin/users/:userId
+
+ Page shows a colour-coded overview with:
+
+ Summary tiles (this FY + last 12 months toggle)
+
+ Leave breakdown chart
+
+ OT hours chart (OT1 vs OT2)
+
+ Timeline/event log with dates (leave taken, OT days, late submissions, rejections, edits, flags)
+
+2) Data Model Additions (So it’s accurate + fast)
+A) Normalise leave types
+
+ Ensure each timesheet_day stores:
+
+dayStatus enum:
+
+WORKED
+
+NOT_WORKED
+
+LEAVE_ANNUAL
+
+LEAVE_SICK
+
+LEAVE_RDO
+
+LEAVE_PERSONAL
+
+LEAVE_UNPAID
+
+PUBLIC_HOLIDAY
+
+OTHER
+
+leaveHours (decimal) OR reuse workedHours=0 with leaveHours set for paid leave days (recommended)
+
+isPublicHoliday boolean (optional if PH is a status)
+
+B) Store pay breakdown per day (snapshot-based)
+
+ Create table: timesheet_day_pay_breakdown
+
+dayId
+
+ordinaryHours
+
+ot1Hours
+
+ot2Hours
+
+ordinaryPay
+
+ot1Pay
+
+ot2Pay
+
+totalPay
+
+policySnapshotId
+
+ This prevents recalculating historical OT incorrectly.
+
+C) Add user “activity events” feed (single view of everything)
+
+ Create table: user_activity_events
+
+userId
+
+eventType enum:
+
+TIMESHEET_SUBMITTED
+
+TIMESHEET_APPROVED
+
+TIMESHEET_REJECTED
+
+TIMESHEET_EDITED_BY_ADMIN
+
+EDIT_ACK_ACCEPTED
+
+EDIT_ACK_REJECTED
+
+LEAVE_TAKEN
+
+OVERTIME_WORKED
+
+COMPLIANCE_VIOLATION
+
+FLAG_CREATED
+
+FLAG_RESOLVED
+
+REMINDER_SENT
+
+ACCOUNT_DISABLED
+
+ACCOUNT_ENABLED
+
+eventDate (timestamp)
+
+relatedEntityType (timesheet/day/audit/flag)
+
+relatedEntityId
+
+summaryText (short text for timeline)
+
+severity (INFO/WARN/HIGH)
+
+ Populate this table automatically from:
+
+timesheet status changes
+
+leave day entries
+
+OT breakdown calculations
+
+admin flags + compliance violations
+
+reminders
+
+If you prefer not to add a new table, you can generate this “feed” dynamically from audit logs + timesheets, but a dedicated events table is faster and cleaner.
+
+3) Backend Endpoints (Admin Permissioned)
+Required permissions
+
+ VIEW_USER_PROFILE
+
+ VIEW_USER_ACTIVITY_FEED
+
+ VIEW_USER_PAY_SUMMARY
+
+Endpoints
+
+ GET /api/admin/users/:id/summary?range=FY|12M|YTD
+
+totals: annual leave, sick leave, RDO, personal leave, unpaid leave
+
+totals: ordinary hours, OT1 hours, OT2 hours
+
+totals: km, submissions, rejections, edit-acks, compliance flags
+
+ GET /api/admin/users/:id/timeline?from=YYYY-MM-DD&to=YYYY-MM-DD
+
+returns list of events with dates + labels + severity
+
+ GET /api/admin/users/:id/charts?range=...
+
+dataset for leave chart
+
+dataset for OT chart
+
+dataset for “submission health” chart (optional)
+
+Performance
+
+ Add DB indexes: user_activity_events(userId, eventDate), timesheets(userId, weekEndingSunday)
+
+ Cache summary results per user per day (optional)
+
+4) Frontend UI (Colour-Coded, Easy Read)
+A) Header summary (tiles)
+
+ Tiles with colour accents:
+
+Annual Leave (green)
+
+Sick Leave (red)
+
+RDO (blue)
+
+Personal Leave (purple)
+
+Unpaid Leave (grey)
+
+OT Worked (orange) split into OT1/OT2
+
+ Toggle: Financial Year / Last 12 months / Custom date range
+
+B) Charts (simple + readable)
+
+ Leave breakdown chart (stacked bar by month)
+
+ OT hours chart (bar chart: OT1 vs OT2 by week or month)
+
+ Optional: “Compliance & Admin Actions” chart (counts of rejects, flags, breaches)
+
+C) Timeline (with dates beside each event)
+
+ Chronological feed:
+
+“12 Jan 2026 — Sick Leave — 8.0h”
+
+“18 Jan 2026 — OT Worked — 2.0h @1.5x”
+
+“22 Jan 2026 — Timesheet Rejected — Missing break reason”
+
+“23 Jan 2026 — Admin Edit — Hours changed 12.0 → 11.0 (Ack pending)”
+
+ Filters:
+
+Leave only
+
+OT only
+
+Admin actions
+
+Compliance flags
+
+Reminders
+
+ Clicking an event opens the linked timesheet/day/audit entry
+
+5) “Everything About the Employee’s Actions at Work” (Scope List)
+
+Add these to the user profile:
+
+Work Patterns
+
+ Average weekly hours (last 12 weeks)
+
+ OT frequency (weeks with OT)
+
+ Most common job sites
+
+ KM average per week (if tracked)
+
+Compliance / Behaviour Indicators
+
+ Late submission count
+
+ Timesheets rejected count + reasons
+
+ Break not taken count + reasons
+
+ Compliance rule breaches (OT cap, shift length, etc.)
+
+ Admin edits required (count)
+
+Approvals / Integrity
+
+ Edit acknowledgements (accepted vs rejected)
+
+ Supervisor mismatch flags (apprentices)
+
+ Audit trail link (view-only)
+
+6) Test Cases (Must Pass)
+
+ Admin clicks user → profile loads fast and shows correct totals
+
+ Totals match timesheet/day records (leave + OT)
+
+ Date list shows exact days leave/OT occurred
+
+ Changing OT policy today does not change last month’s OT totals (snapshot works)
+
+ Employee cannot access /admin/users/:id (RBAC enforced)
+
+ Timeline filters work and link to correct timesheet
+
+7) Optional “Power Features” (If you want it elite)
+
+ “Export User Profile Report” (PDF)
+
+ “Performance Heatmap” calendar view (worked/leave/OT by day colour blocks)
+
+ “Red flag indicator” if repeated breaches/rejections occur
+
+ “Supervisor pairing” history for apprentices (who they worked under most)

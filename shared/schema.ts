@@ -120,6 +120,11 @@ export const PERMISSION_KEYS = {
   // Payroll Export
   PAYROLL_EXPORT_VIEW: 'payroll_export_view',
   PAYROLL_EXPORT_RUN: 'payroll_export_run',
+
+  // User Profile
+  VIEW_USER_PROFILE: 'view_user_profile',
+  VIEW_USER_ACTIVITY_FEED: 'view_user_activity_feed',
+  VIEW_USER_PAY_SUMMARY: 'view_user_pay_summary',
 } as const;
 
 export type PermissionKey = typeof PERMISSION_KEYS[keyof typeof PERMISSION_KEYS];
