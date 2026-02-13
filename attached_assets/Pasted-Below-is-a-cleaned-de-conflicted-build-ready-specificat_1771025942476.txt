@@ -1,0 +1,577 @@
+Below is a cleaned, de-conflicted, build-ready specification of what you wrote — rewritten so the system will function correctly, streamline data entry, and avoid logic traps (duplicates, retroactive pay changes, weekend rules contradictions, break rules, approvals, etc.). I’ve kept every intent you listed, but tightened wording into clear rules + acceptance criteria your dev can implement without guesswork.
+
+PRESTIGE PLUMBING & DRAINS — Timesheet Management System
+Complete Functional Specification (Streamlined + Error-Proof)
+Design Principles
+
+Backend is the source of truth (all validation enforced server-side, not just UI).
+
+Immutable history for payroll (approved/locked records never change without audit + legal chain).
+
+Policy snapshotting (OT, km rate, super, allowances snap to the timesheet at submit/approval so payroll is reproducible).
+
+Idempotency on critical actions (submit/approve/export must not duplicate).
+
+1) User Roles
+Roles
+
+Employee
+
+Create, edit, submit own timesheets (until submitted/approved rules apply)
+
+View own history
+
+Acknowledge admin edits (legally binding acceptance)
+
+Foreman / Site Supervisor
+
+Everything Employee can do
+
+Approve/reject assigned employees’ timesheets
+
+Administrator
+
+Everything Employee can do
+
+Manage users/jobs/timesheets/exports/compliance/flags (within permissions)
+
+Principal Admin
+
+Full control: permissions, overrides, policies, force actions
+
+Key Rule
+
+Permissions override roles: a user’s effective access = role baseline + granted permissions.
+
+2) Authentication & Sessions
+
+Secure login (email/username + password)
+
+Session persistence stored in PostgreSQL (server-validated session tokens)
+
+Rate limiting on auth endpoints
+
+Role-based access control enforced on every action/endpoint
+
+3) Timesheet Wizard (Week-Based, Step-by-Step)
+Week Definition
+
+Week Ending Date must be a Sunday
+
+When user picks any date, system auto-snaps to the Sunday of that week.
+
+Prevent duplicate week by user: unique constraint (userId + weekEndingSunday)
+
+Wizard Steps
+
+Step 0: Confirm employee + week ending (Sunday)
+
+Steps 1–7: One page per day (Mon → Sun)
+
+Cannot proceed “Next” if required fields missing for that day
+
+Step 8: Review → attachments → declaration → signature → submit
+
+Break Rule
+
+Default 30 min unpaid break applies to working days.
+
+If break not taken (break = 0), user must supply a mandatory reason.
+
+Break logic:
+
+Worked day: break defaults to 0.5h (unpaid)
+
+Non-worked day: break forced to 0
+
+4) Daily Entry Model
+
+Each day stores:
+
+Day Status (Required)
+
+WORKED
+
+NOT_WORKED
+
+LEAVE_SICK
+
+LEAVE_ANNUAL
+
+LEAVE_RDO
+
+PUBLIC_HOLIDAY
+
+LEAVE_UNPAID
+
+OTHER
+
+Time + Hours
+
+Start time (required if WORKED)
+
+Finish time (required if WORKED)
+
+Break (default 0.5h if WORKED)
+
+Hours worked auto-calculated:
+
+workedHours = (finish - start) - break
+
+Must be > 0 if status = WORKED
+
+Jobs Per Day (Multi-job)
+
+For each job segment:
+
+Job number (lookup/autocomplete from Jobs table)
+
+Location/address (maps suggestions)
+
+Notes (optional unless required by compliance rule)
+
+Optional attachment references (if tied to specific job segment)
+
+Travel / Kilometres
+
+km are calculated only between job addresses within the same day:
+
+From Job 1 → Job 2 → Job 3 … (most direct route)
+
+No km counted:
+
+Home → first job
+
+Last job → home
+
+Daily total kilometres auto-summed.
+
+Distance results cached to reduce API calls.
+
+Attachments
+
+Receipts/photos/certs allowed (PDF/JPG/PNG/HEIC etc.)
+
+Max 10 files per timesheet
+
+Each attachment requires a comment explaining why it’s attached.
+
+5) Week Summary & Pay Breakdown
+Week Reason Requirement
+
+If any day has status = leave/public holiday/other non-standard → Week Reason required
+
+If Week Reason = OTHER → Week Reason Notes required
+
+Conditional Productivity Notes
+
+Productivity notes are only visible if the user has a productivity allowance enabled in their pay profile.
+
+Weekly Totals (Auto)
+
+Total worked hours
+
+Total kilometres
+
+Ordinary hours
+
+OT1 hours (1.5x)
+
+OT2 hours (2.0x)
+
+Live badges showing breakdown
+
+Admin-Adjustable Rates (Permission Controlled)
+
+Base hourly rate (per employee pay profile)
+
+Super % (config)
+
+Productivity allowance toggle + rate
+
+Kilometre reimbursement rate
+
+Overtime thresholds & multipliers (via Overtime Policy Engine)
+
+Critical: Rates and policies must be snapshotted onto the timesheet at submission (or approval) so later changes don’t rewrite historical pay.
+
+6) Weekend & Public Holiday Logic (No Contradictions)
+Auto-Recognise Weekends
+
+System detects Saturday/Sunday automatically from date.
+
+Default Behaviour (Streamlined)
+
+Saturday + Sunday default to:
+
+Status = NOT_WORKED
+
+Hours = 0 (auto-set)
+
+No start/finish required
+
+If Weekend Worked
+
+User must toggle status to WORKED
+
+Then start/finish required
+
+Hours must be > 0
+
+User cannot manually enter “0 hours” when status is WORKED
+
+Sundays as Week End
+
+Sunday is both a day entry and the week ending anchor.
+
+Public Holiday
+
+Public holiday can be:
+
+Auto-detected by calendar (admin-managed by region) OR manually selected per day (with audit)
+
+If Public Holiday is worked: status = WORKED + PH flag OR status = PUBLIC_HOLIDAY with worked hours (choose one consistent model; recommended below).
+
+Recommended clean model:
+
+Keep status as “WORKED / NOT_WORKED / LEAVE…”
+
+Add a boolean/flag: isPublicHoliday = true
+This prevents confusion where “Public Holiday” might imply both worked and not-worked.
+
+7) Overtime Rules Engine (Configurable, Award-Friendly)
+Overtime Policy (per employee/pay profile)
+
+Policy fields:
+
+Ordinary daily hours (default 8)
+
+OT1 band hours (default 2)
+
+OT1 multiplier (default 1.5)
+
+OT2 multiplier (default 2.0)
+
+Weekend multipliers:
+
+Saturday: first 2 hours @1.5 then @2.0 (as you specified)
+
+Sunday: all hours @2.0
+
+Public holiday: all hours @2.0
+
+Minimum shift hours (optional)
+
+Rounding increment (default 0.25)
+
+Effective from date
+
+Calculation Summary (Daily)
+
+Mon–Fri:
+
+Ordinary: first 8h @1.0
+
+OT1: next 2h @1.5
+
+OT2: remaining @2.0
+
+Saturday:
+
+OT1: first 2h @1.5
+
+OT2: remaining @2.0
+
+Sunday:
+
+OT2: all hours @2.0
+
+Public Holiday:
+
+OT2: all hours @2.0
+
+Important compliance note: The system is policy-driven so it can be aligned to the applicable Award/Agreement/contract by admin, not hardcoded.
+
+8) Submission Requirements
+
+To submit:
+
+All required daily steps completed
+
+Declaration checkbox (linked to active declaration version)
+
+Signature captured (draw or typed)
+
+Week ending date validated as Sunday (frontend + backend)
+
+Prevent duplicates (userId + weekEndingSunday unique)
+
+Editing rules:
+
+Draft: editable
+
+Submitted: employee editable only until first approval begins (recommended: lock edits once submitted; changes require “unsubmit” workflow or rejection)
+
+Approved: employee cannot edit
+
+Locked: nobody edits except Principal Admin force-unlock
+
+9) Timesheet Statuses & Workflow (Single Source of Truth)
+
+Statuses:
+
+DRAFT
+
+SUBMITTED
+
+FOREMAN_APPROVED
+
+APPROVED (Admin approved)
+
+REJECTED
+
+PENDING_EDIT_ACK (admin edited; awaiting employee)
+
+LOCKED
+
+Workflow:
+
+DRAFT → SUBMITTED → FOREMAN_APPROVED → APPROVED → LOCKED
+
+Any stage may transition to REJECTED (with reason)
+
+Admin edit of APPROVED triggers: APPROVED → PENDING_EDIT_ACK
+
+10) Admin Edit Legal Chain (Correct + Audit-Safe)
+
+When Admin edits an APPROVED timesheet:
+
+Status becomes PENDING_EDIT_ACK
+
+Employee must accept/reject changes
+
+If employee accepts:
+
+Status resets to SUBMITTED (or directly to FOREMAN step)
+
+Foreman re-approves
+
+Admin re-approves
+
+If employee rejects:
+
+Timesheet reverts to original APPROVED data (no change applied)
+
+Audit logs record:
+
+Who changed what
+
+Before/after values
+
+Reason
+
+11) Foreman Features
+
+Foreman inbox showing submitted timesheets from assigned employees
+
+View full details
+
+Approve (moves to FOREMAN_APPROVED)
+
+Reject (requires reason; notifies employee via email + in-app)
+
+See list of assigned employees
+
+Supervisor Name Requirement
+
+Users must nominate the Site Supervisor worked under each day (required for apprentices; optional or required for all based on rule setting).
+
+12) Admin Dashboard (Tabs)
+
+Overview (counts + stats)
+
+Timesheets (filters, view, approve/reject, edit, lock, bulk actions)
+
+Users (roles, enable/disable, assign foreman, pay profile editing with permission)
+
+Jobs (create/edit/deactivate, autocomplete source)
+
+Compliance (rules, violations)
+
+Flags (auto-generated issues)
+
+Declarations (versioned legal text)
+
+Policies (overtime, km, super) — permission controlled
+
+Exports (logs + run exports)
+
+13) Admin Flags & Reminder System
+Flags created automatically
+
+Apprentice supervisor missing
+
+Apprentice hours mismatch supervisor
+
+Supervisor not found
+
+Missing foreman assignment
+
+Missing break reason where break = 0 on worked day
+
+Rule violation events (OT cap etc.)
+
+Reminder schedules
+
+Admin-configurable days/times (Sydney timezone)
+
+Repeat up to max attempts
+
+Escalate to admin/principal after failures
+
+Log every reminder sent
+
+14) Compliance Rules (Block/Warn/Flag)
+
+Rule engine supports:
+
+Break compliance
+
+Max daily shift length
+
+OT cap weekly/daily
+
+Mandatory comment when rule exceeded
+
+“Blocked entry” rules (hard stop)
+
+Your OT cap rule (clean implementation):
+
+If user enters OT beyond cap:
+
+System blocks submission (or blocks daily save)
+
+Requires comment explaining reason
+
+Only Admin can override by editing with audit
+
+15) Exports (Payroll & Audit)
+Individual
+
+CSV / PDF per timesheet (includes declaration version + signature stamp + timestamps)
+
+Bulk (Admin)
+
+Payroll CSV with:
+
+Daily hours Mon–Sun
+
+Ordinary / OT1 / OT2 hours and pay
+
+Policy name + effective date snapshot
+
+Approved by + approved at
+
+Combined PDF pack (optional)
+
+Default export filter: APPROVED only (override allowed)
+
+Audit log export
+
+CSV, filterable by date range/action/user
+
+16) Xero Integration
+
+Link employees to Xero employee IDs
+
+Map earning categories (Ordinary, OT1, OT2, allowances)
+
+Export approved timesheets in Xero-ready format
+
+Export history log
+
+17) Security & Audit Logging (Mandatory)
+
+Security:
+
+CSRF protection on all write actions
+
+API rate limiting
+
+Helmet/security headers
+
+Strict RBAC checks everywhere
+
+Week ending Sunday enforcement backend
+
+Duplicate submission prevention backend
+
+Double-click guard + idempotency keys
+
+Audit log captures:
+
+Timesheet lifecycle actions
+
+User/account changes
+
+Permission changes
+
+Exports
+
+Compliance rule changes
+
+Reminder sends
+
+Declaration version changes
+
+Jobs changes
+
+Policy changes
+
+Audit entries store:
+
+actor, time, action, target, before/after, IP, user agent
+
+18) Database Tables (As You Listed, Confirmed)
+
+Core:
+
+Users, Sessions, Permissions, RoleTemplates
+
+Timesheets (weekly), TimesheetDays, TimesheetJobs
+
+Jobs
+
+EmployeePayProfiles, OvertimePolicies
+
+Declarations (versioned)
+
+AuditLogs
+
+ComplianceRules, ComplianceViolations
+
+AdminFlags
+
+ReminderSchedules, ReminderLogs
+
+DistanceCache
+
+XeroMappings, XeroExportLogs
+
+Attachments (metadata + secure storage pointers)
+
+19) Pages (Routes)
+
+Landing/Login
+
+Timesheet Wizard
+
+History
+
+Foreman Inbox
+
+Admin Dashboard
+
+Principal Dashboard
+
+User File Browser (permissioned)
