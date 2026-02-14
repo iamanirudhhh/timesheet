@@ -895,6 +895,7 @@ export default function TimesheetPage() {
             {/* Steps 1-7: Daily Entries */}
             {currentStep >= WIZARD_STEPS.MONDAY && currentStep <= WIZARD_STEPS.SUNDAY && (
               <DailyStep
+                key={DAYS[currentStep - 1]}
                 day={DAYS[currentStep - 1]}
                 dateLabel={getDateForDay(DAYS[currentStep - 1])}
                 form={form}
@@ -1140,7 +1141,13 @@ function DailyStep({
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>Status</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value || 'none'}>
+                  <Select
+                    key={`${day}-leave-${field.value || 'none'}`}
+                    onValueChange={(val) => {
+                      form.setValue(`${day}.leaveType`, val, { shouldDirty: true, shouldTouch: true });
+                    }}
+                    defaultValue={field.value || 'none'}
+                  >
                     <FormControl>
                       <SelectTrigger data-testid={`select-leave-${day}`}>
                         <SelectValue />
@@ -1638,8 +1645,11 @@ function ReviewStep({
                 <FormItem>
                   <FormLabel>Reason <span className="text-destructive">*</span></FormLabel>
                   <Select
-                    onValueChange={field.onChange}
-                    value={field.value || ''}
+                    key={`week-reason-${field.value || 'empty'}`}
+                    onValueChange={(val) => {
+                      form.setValue('weekReason', val, { shouldDirty: true, shouldTouch: true });
+                    }}
+                    defaultValue={field.value || ''}
                   >
                     <FormControl>
                       <SelectTrigger
