@@ -157,6 +157,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Object storage routes for file uploads
   registerObjectStorageRoutes(app);
 
+  app.get('/api/download/feature-breakdown', (req, res) => {
+    const filePath = require('path').resolve('Prestige_Plumbing_Feature_Breakdown.docx');
+    res.download(filePath, 'Prestige_Plumbing_Feature_Breakdown.docx');
+  });
+
   // Auth routes
   app.get('/api/auth/user', isAuthenticated, async (req: any, res) => {
     try {
