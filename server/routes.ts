@@ -1,5 +1,7 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
+import path from "path";
+import { fileURLToPath } from "url";
 import { storage, normalizeAddress } from "./storage";
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import { z } from "zod";
@@ -157,8 +159,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Object storage routes for file uploads
   registerObjectStorageRoutes(app);
 
-  app.get('/api/download/feature-breakdown', (req, res) => {
-    const filePath = require('path').resolve('Prestige_Plumbing_Feature_Breakdown.docx');
+  app.get('/api/download/feature-breakdown', (_req, res) => {
+    const filePath = path.resolve('Prestige_Plumbing_Feature_Breakdown.docx');
     res.download(filePath, 'Prestige_Plumbing_Feature_Breakdown.docx');
   });
 
