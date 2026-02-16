@@ -22,14 +22,20 @@ Preferred communication style: Simple, everyday language.
 - **OT Calculate Endpoint**: Accepts optional `baseRate` parameter for testing scenarios.
 - **Golden Scenarios Verified**: G1(8h)=8 ordinary, G2(9h)=8/1 OT1, G3(10h)=8/2/0, G4(12h)=8/2/2 — all correct.
 
-### Auto Weekend Recognition
-- **Day Type System**: Each daily entry has `dayType` (weekday/saturday/sunday/public_holiday) and `workedFlag` (boolean).
-- **Default Behavior**: Saturday and Sunday auto-default to `workedFlag: false` with 0 hours, no jobs.
-- **Worked Toggle**: Weekend days show a "Worked this day?" switch. When toggled ON, hours/jobs/leave fields appear.
-- **Validation**: Backend enforces: if `workedFlag=false` on weekend, hours forced to 0; if `workedFlag=true`, hours must be > 0.
-- **UI**: Weekend days show "Weekend" badge, rest message when not worked, optional notes field.
-- **Review Step**: Shows "Weekend - not worked" with 0h badge for non-worked weekend days.
-- **Exports**: Non-worked weekend days naturally export as 0 hours.
+### Unified DayType System
+- **DAY_TYPE enum**: Single source of truth: workday, weekend, public_holiday, sick_leave, annual_leave, rdo, lwop.
+- **Pre-classification**: When week ending date is set, all 7 days auto-classify based on calendar (weekday→workday, sat/sun→weekend) and public holidays DB.
+- **Dynamic UI**: Leave day types hide jobs/location fields; worked day types show full entry. Apprentices see supervisor name field.
+- **Auto-fill**: Standard shift times (07:00-15:30, 30min break = 8h) auto-populate for workdays. Leave hours auto-fill based on admin settings.
+- **Weekend Toggle**: Weekend days show "Worked this day?" switch. When ON, hours/jobs fields appear.
+- **Validation**: Server validates per dayType — leave days skip location checks, weekends enforce workedFlag logic.
+- **Review Step**: Shows weekly breakdown by day type when multiple types present.
+- **Exports**: Individual and payroll CSV exports include dayType columns per day.
+
+### Standard Shift & Public Holidays Settings
+- **Settings Tab**: Admin dashboard includes shift settings (start/end/break with real-time hours calculation) and public holidays management.
+- **Public Holidays**: CRUD via `/api/admin/public-holidays`, stored in `public_holidays` DB table with name, date, recurring flag.
+- **Shift Defaults**: Stored as settings keys: `standard_shift_start`, `standard_shift_end`, `standard_break_minutes`, `leave_hours_mode`.
 
 ## System Architecture
 
