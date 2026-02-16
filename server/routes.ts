@@ -67,7 +67,10 @@ const isAdminOrPrincipal = async (req: any, res: Response, next: NextFunction) =
     }
 
     const user = await storage.getUser(userId);
-    if (!user || (user.role !== USER_ROLES.ADMIN && user.role !== USER_ROLES.PRINCIPAL)) {
+    if (!user || !user.isActive) {
+      return res.status(403).json({ message: "Account is deactivated" });
+    }
+    if (user.role !== USER_ROLES.ADMIN && user.role !== USER_ROLES.PRINCIPAL) {
       return res.status(403).json({ message: "Admin access required" });
     }
 
@@ -87,7 +90,10 @@ const isPrincipalAdmin = async (req: any, res: Response, next: NextFunction) => 
     }
 
     const user = await storage.getUser(userId);
-    if (!user || user.role !== USER_ROLES.PRINCIPAL) {
+    if (!user || !user.isActive) {
+      return res.status(403).json({ message: "Account is deactivated" });
+    }
+    if (user.role !== USER_ROLES.PRINCIPAL) {
       return res.status(403).json({ message: "Principal admin access required" });
     }
 
@@ -95,6 +101,31 @@ const isPrincipalAdmin = async (req: any, res: Response, next: NextFunction) => 
   } catch (error) {
     console.error("Principal admin check error:", error);
     res.status(500).json({ message: "Principal admin check failed" });
+  }
+};
+
+// Middleware to verify the user is a foreman (has employees assigned to them)
+const isForeman = async (req: any, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user?.claims?.sub;
+    if (!userId) {
+      return res.status(401).json({ message: "Unauthorized" });
+    }
+
+    const user = await storage.getUser(userId);
+    if (!user || !user.isActive) {
+      return res.status(403).json({ message: "Account is deactivated" });
+    }
+
+    const employees = await storage.getEmployeesByForeman(userId);
+    if ((!employees || employees.length === 0) && user.role !== USER_ROLES.ADMIN && user.role !== USER_ROLES.PRINCIPAL) {
+      return res.status(403).json({ message: "Foreman access required" });
+    }
+
+    next();
+  } catch (error) {
+    console.error("Foreman check error:", error);
+    res.status(500).json({ message: "Foreman check failed" });
   }
 };
 
@@ -438,9 +469,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
           continue;
         }
         
-        // Weekend with workedFlag=true: require hours > 0
+        // Weekend with workedFlag=true: require hours > 0 (recalculate from start/finish/break first)
         if ((isWeekend || dayType === DAY_TYPE.WEEKEND) && wFlag === true) {
-          const wkHours = parseFloat(String(entry.hours || 0));
+          let wkHours = parseFloat(String(entry.hours || 0));
+          if (entry.start && entry.finish) {
+            const [sH2, sM2] = String(entry.start).split(':').map(Number);
+            const [fH2, fM2] = String(entry.finish).split(':').map(Number);
+            if (!isNaN(sH2) && !isNaN(sM2) && !isNaN(fH2) && !isNaN(fM2)) {
+              let sMins = sH2 * 60 + sM2;
+              let fMins = fH2 * 60 + fM2;
+              if (fMins <= sMins) fMins += 24 * 60;
+              const brk = parseFloat(String(entry.lunchBreak || 0)) || 0;
+              wkHours = Math.max(0, (fMins - sMins - brk) / 60);
+            }
+          }
           if (wkHours <= 0) {
             return res.status(400).json({ error: `${day}: If you worked this weekend day, hours must be greater than 0. If you didn't work, switch "Worked this day?" to No.` });
           }
@@ -1827,7 +1869,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ============= FOREMAN ROUTES =============
 
   // Get foreman inbox - timesheets submitted by assigned employees
-  app.get('/api/foreman/inbox', isAuthenticated, async (req: any, res) => {
+  app.get('/api/foreman/inbox', isAuthenticated, isForeman, async (req: any, res) => {
     try {
       const foremanId = req.user.claims.sub;
       const timesheets = await storage.getTimesheetsForForeman(foremanId);
@@ -1839,7 +1881,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Get foreman's assigned employees
-  app.get('/api/foreman/employees', isAuthenticated, async (req: any, res) => {
+  app.get('/api/foreman/employees', isAuthenticated, isForeman, async (req: any, res) => {
     try {
       const foremanId = req.user.claims.sub;
       const employees = await storage.getEmployeesByForeman(foremanId);
@@ -1851,7 +1893,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Foreman approves a timesheet
-  app.post('/api/foreman/timesheets/:id/approve', isAuthenticated, async (req: any, res) => {
+  app.post('/api/foreman/timesheets/:id/approve', isAuthenticated, isForeman, async (req: any, res) => {
     try {
       const timesheetId = req.params.id;
       const foremanId = req.user.claims.sub;
@@ -1903,7 +1945,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Foreman rejects a timesheet
-  app.post('/api/foreman/timesheets/:id/reject', isAuthenticated, async (req: any, res) => {
+  app.post('/api/foreman/timesheets/:id/reject', isAuthenticated, isForeman, async (req: any, res) => {
     try {
       const timesheetId = req.params.id;
       const { reason } = req.body;
@@ -4518,13 +4560,38 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const actorId = req.user.claims.sub;
 
-      // Create test users
-      const testUsers = [
+      const testUsers: Array<{id: string; email: string; firstName: string; lastName: string; role: number; isAdmin: number; isActive: boolean; employmentType: string; isApprentice: boolean; foremanUserId?: string}> = [
         { id: 'PA_1', email: 'pa1@test.com', firstName: 'Peter', lastName: 'Admin', role: USER_ROLES.PRINCIPAL, isAdmin: 1, isActive: true, employmentType: 'FT', isApprentice: false },
         { id: 'AD_1', email: 'ad1@test.com', firstName: 'Alice', lastName: 'Davis', role: USER_ROLES.ADMIN, isAdmin: 1, isActive: true, employmentType: 'FT', isApprentice: false },
+        { id: 'AD_2', email: 'ad2@test.com', firstName: 'Bob', lastName: 'Johnson', role: USER_ROLES.ADMIN, isAdmin: 1, isActive: true, employmentType: 'FT', isApprentice: false },
         { id: 'FM_A', email: 'fma@test.com', firstName: 'Frank', lastName: 'Miller', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false },
+        { id: 'FM_B', email: 'fmb@test.com', firstName: 'Gary', lastName: 'Wilson', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false },
+        { id: 'FM_C', email: 'fmc@test.com', firstName: 'Henry', lastName: 'Brown', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false },
         { id: 'TR_1', email: 'tr1@test.com', firstName: 'Tom', lastName: 'Reynolds', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false, foremanUserId: 'FM_A' },
+        { id: 'TR_2', email: 'tr2@test.com', firstName: 'Jack', lastName: 'Harris', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false, foremanUserId: 'FM_A' },
+        { id: 'TR_3', email: 'tr3@test.com', firstName: 'Luke', lastName: 'Martin', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false, foremanUserId: 'FM_A' },
+        { id: 'TR_4', email: 'tr4@test.com', firstName: 'Mark', lastName: 'Garcia', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false, foremanUserId: 'FM_A' },
+        { id: 'TR_5', email: 'tr5@test.com', firstName: 'Nick', lastName: 'Lopez', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false, foremanUserId: 'FM_A' },
+        { id: 'TR_6', email: 'tr6@test.com', firstName: 'Oscar', lastName: 'Lee', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false, foremanUserId: 'FM_B' },
+        { id: 'TR_7', email: 'tr7@test.com', firstName: 'Paul', lastName: 'Walker', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false, foremanUserId: 'FM_B' },
+        { id: 'TR_8', email: 'tr8@test.com', firstName: 'Quinn', lastName: 'Hall', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false, foremanUserId: 'FM_B' },
+        { id: 'TR_9', email: 'tr9@test.com', firstName: 'Ryan', lastName: 'Allen', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false, foremanUserId: 'FM_B' },
+        { id: 'TR_10', email: 'tr10@test.com', firstName: 'Sam', lastName: 'Young', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false, foremanUserId: 'FM_B' },
+        { id: 'TR_11', email: 'tr11@test.com', firstName: 'Tim', lastName: 'King', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false, foremanUserId: 'FM_C' },
+        { id: 'TR_12', email: 'tr12@test.com', firstName: 'Vince', lastName: 'Wright', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false, foremanUserId: 'FM_C' },
+        { id: 'TR_13', email: 'tr13@test.com', firstName: 'Wayne', lastName: 'Scott', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false, foremanUserId: 'FM_C' },
+        { id: 'TR_14', email: 'tr14@test.com', firstName: 'Zach', lastName: 'Adams', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'FT', isApprentice: false, foremanUserId: 'FM_C' },
+        { id: 'TR_15', email: 'tr15@test.com', firstName: 'Dan', lastName: 'Nelson', role: USER_ROLES.USER, isAdmin: 0, isActive: false, employmentType: 'FT', isApprentice: false, foremanUserId: 'FM_C' },
         { id: 'AP_1', email: 'ap1@test.com', firstName: 'Alex', lastName: 'Parker', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'Apprentice', isApprentice: true, foremanUserId: 'FM_A' },
+        { id: 'AP_2', email: 'ap2@test.com', firstName: 'Ben', lastName: 'Cooper', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'Apprentice', isApprentice: true, foremanUserId: 'FM_A' },
+        { id: 'AP_3', email: 'ap3@test.com', firstName: 'Chris', lastName: 'Reed', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'Apprentice', isApprentice: true, foremanUserId: 'FM_B' },
+        { id: 'AP_4', email: 'ap4@test.com', firstName: 'Dave', lastName: 'Morgan', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'Apprentice', isApprentice: true, foremanUserId: 'FM_B' },
+        { id: 'AP_5', email: 'ap5@test.com', firstName: 'Ed', lastName: 'Bailey', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'Apprentice', isApprentice: true, foremanUserId: 'FM_C' },
+        { id: 'AP_6', email: 'ap6@test.com', firstName: 'Finn', lastName: 'Howard', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'Apprentice', isApprentice: true, foremanUserId: 'FM_C' },
+        { id: 'AP_7', email: 'ap7@test.com', firstName: 'George', lastName: 'Ward', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'Apprentice', isApprentice: true, foremanUserId: 'FM_A' },
+        { id: 'AP_8', email: 'ap8@test.com', firstName: 'Harry', lastName: 'Cox', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'Apprentice', isApprentice: true, foremanUserId: 'FM_B' },
+        { id: 'AP_9', email: 'ap9@test.com', firstName: 'Ian', lastName: 'Bell', role: USER_ROLES.USER, isAdmin: 0, isActive: true, employmentType: 'Apprentice', isApprentice: true, foremanUserId: 'FM_C' },
+        { id: 'AP_10', email: 'ap10@test.com', firstName: 'Jake', lastName: 'Murphy', role: USER_ROLES.USER, isAdmin: 0, isActive: false, employmentType: 'Apprentice', isApprentice: true, foremanUserId: 'FM_A' },
       ];
 
       const createdUsers = [];
@@ -4541,7 +4608,66 @@ export async function registerRoutes(app: Express): Promise<Server> {
         createdUsers.push(updated);
       }
 
-      // Create default overtime policy: >8hrs → first 2 hrs @1.5x, >10hrs @2.0x, rounding 0.25
+      const testJobs = [
+        { jobNo: 'RES-001', address: '12 Oak Street, Parramatta NSW 2150', clientName: 'Smith Residence', isActive: true },
+        { jobNo: 'RES-002', address: '45 Elm Avenue, Chatswood NSW 2067', clientName: 'Jones Family Home', isActive: true },
+        { jobNo: 'RES-003', address: '78 Pine Road, Bondi NSW 2026', clientName: 'Williams House', isActive: true },
+        { jobNo: 'RES-004', address: '23 Maple Crescent, Ryde NSW 2112', clientName: 'Brown Residence', isActive: true },
+        { jobNo: 'RES-005', address: '91 Cedar Lane, Epping NSW 2121', clientName: 'Taylor Home', isActive: true },
+        { jobNo: 'COM-001', address: '100 George Street, Sydney NSW 2000', clientName: 'CBD Office Tower', isActive: true },
+        { jobNo: 'COM-002', address: '250 Pitt Street, Sydney NSW 2000', clientName: 'Pitt Street Mall Retail', isActive: true },
+        { jobNo: 'COM-003', address: '88 Walker Street, North Sydney NSW 2060', clientName: 'North Shore Medical Centre', isActive: true },
+        { jobNo: 'COM-004', address: '15 Blue Street, North Sydney NSW 2060', clientName: 'Harbour View Apartments', isActive: true },
+        { jobNo: 'COM-005', address: '500 Pacific Highway, St Leonards NSW 2065', clientName: 'Pacific Business Park', isActive: true },
+        { jobNo: 'COM-006', address: '33 Berry Street, North Sydney NSW 2060', clientName: 'Berry Street Complex', isActive: true },
+        { jobNo: 'COM-007', address: '1 Olympic Drive, Homebush NSW 2127', clientName: 'Olympic Park Arena', isActive: true },
+        { jobNo: 'CIV-001', address: 'Great Western Highway, Penrith NSW 2750', clientName: 'Penrith Council Infrastructure', isActive: true },
+        { jobNo: 'CIV-002', address: 'Parramatta Road, Auburn NSW 2144', clientName: 'Auburn Stormwater Upgrade', isActive: true },
+        { jobNo: 'CIV-003', address: 'Victoria Road, Gladesville NSW 2111', clientName: 'Gladesville Bridge Works', isActive: true },
+        { jobNo: 'CIV-004', address: 'Old Windsor Road, Castle Hill NSW 2154', clientName: 'Hills District Sewer Main', isActive: true },
+        { jobNo: 'CIV-005', address: 'Canterbury Road, Canterbury NSW 2193', clientName: 'Canterbury Rd Water Main', isActive: true },
+        { jobNo: 'RES-006', address: '55 Beach Road, Coogee NSW 2034', clientName: 'Coogee Beach Villa', isActive: true },
+        { jobNo: 'COM-008', address: '200 Crown Street, Wollongong NSW 2500', clientName: 'Wollongong Shopping Centre', isActive: false },
+        { jobNo: 'RES-007', address: '10 Station Street, Penrith NSW 2750', clientName: 'Penrith Duplex', isActive: false },
+      ];
+
+      const createdJobs = [];
+      for (const j of testJobs) {
+        const existingJob = await storage.getJobByJobNo(j.jobNo);
+        if (existingJob) {
+          const updated = await storage.updateJob(existingJob.id, { address: j.address, clientName: j.clientName, isActive: j.isActive });
+          createdJobs.push(updated);
+        } else {
+          const created = await storage.createJob({ ...j, normalizedAddress: j.address.toLowerCase().replace(/[^a-z0-9]/g, ''), createdBy: actorId });
+          createdJobs.push(created);
+        }
+      }
+
+      const testHolidays = [
+        { name: 'New Year\'s Day', date: '2026-01-01', type: 'PUBLIC_HOLIDAY', isPaidDefault: true, defaultHours: 8, notes: 'National public holiday', isActive: true },
+        { name: 'Australia Day', date: '2026-01-26', type: 'PUBLIC_HOLIDAY', isPaidDefault: true, defaultHours: 8, notes: 'National public holiday', isActive: true },
+        { name: 'Good Friday', date: '2026-04-03', type: 'PUBLIC_HOLIDAY', isPaidDefault: true, defaultHours: 8, notes: 'National public holiday', isActive: true },
+        { name: 'Company Picnic Day', date: '2026-06-15', type: 'COMPANY_HOLIDAY', isPaidDefault: true, defaultHours: 4, notes: 'Annual company picnic - half day', isActive: true },
+        { name: 'Christmas Day', date: '2026-12-25', type: 'PUBLIC_HOLIDAY', isPaidDefault: true, defaultHours: 8, notes: 'National public holiday', isActive: true },
+      ];
+
+      const createdHolidays = [];
+      for (const h of testHolidays) {
+        try {
+          const holiday = await storage.createHoliday({
+            ...h,
+            createdByUserId: actorId,
+          });
+          createdHolidays.push(holiday);
+        } catch (e: any) {
+          if (e.message?.includes('duplicate') || e.code === '23505') {
+            createdHolidays.push({ name: h.name, date: h.date, skipped: true });
+          } else {
+            throw e;
+          }
+        }
+      }
+
       let policy;
       const existingPolicies = await storage.getOvertimePolicies();
       const existingSeed = existingPolicies.find(p => p.policyName === 'Default Test Policy');
@@ -4563,15 +4689,39 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      // Create pay profiles for TR_1 ($55/hr) and AP_1 ($28/hr)
-      const payProfiles = [
+      const payProfileDefs = [
         { userId: 'TR_1', baseHourlyRate: '55.00' },
+        { userId: 'TR_2', baseHourlyRate: '55.00' },
+        { userId: 'TR_3', baseHourlyRate: '52.00' },
+        { userId: 'TR_4', baseHourlyRate: '52.00' },
+        { userId: 'TR_5', baseHourlyRate: '50.00' },
+        { userId: 'TR_6', baseHourlyRate: '50.00' },
+        { userId: 'TR_7', baseHourlyRate: '48.00' },
+        { userId: 'TR_8', baseHourlyRate: '48.00' },
+        { userId: 'TR_9', baseHourlyRate: '45.00' },
+        { userId: 'TR_10', baseHourlyRate: '45.00' },
+        { userId: 'TR_11', baseHourlyRate: '55.00' },
+        { userId: 'TR_12', baseHourlyRate: '50.00' },
+        { userId: 'TR_13', baseHourlyRate: '50.00' },
+        { userId: 'TR_14', baseHourlyRate: '48.00' },
+        { userId: 'TR_15', baseHourlyRate: '45.00' },
         { userId: 'AP_1', baseHourlyRate: '28.00' },
+        { userId: 'AP_2', baseHourlyRate: '28.00' },
+        { userId: 'AP_3', baseHourlyRate: '26.00' },
+        { userId: 'AP_4', baseHourlyRate: '26.00' },
+        { userId: 'AP_5', baseHourlyRate: '24.00' },
+        { userId: 'AP_6', baseHourlyRate: '24.00' },
+        { userId: 'AP_7', baseHourlyRate: '22.00' },
+        { userId: 'AP_8', baseHourlyRate: '22.00' },
+        { userId: 'AP_9', baseHourlyRate: '20.00' },
+        { userId: 'AP_10', baseHourlyRate: '20.00' },
+        { userId: 'FM_A', baseHourlyRate: '65.00' },
+        { userId: 'FM_B', baseHourlyRate: '62.00' },
+        { userId: 'FM_C', baseHourlyRate: '60.00' },
       ];
 
       const createdProfiles = [];
-      for (const pp of payProfiles) {
-        // Deactivate existing profiles
+      for (const pp of payProfileDefs) {
         const existing = await storage.getEmployeePayProfiles({ userId: pp.userId, activeOnly: true });
         for (const ep of existing) {
           await storage.updateEmployeePayProfile(ep.id, { isActive: false });
@@ -4587,24 +4737,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
         createdProfiles.push(profile);
       }
 
-      // Audit log
       await storage.createAuditLog({
         userId: actorId,
         action: 'seed_test_data',
         details: { 
           usersCreated: testUsers.map(u => u.id),
+          jobsCreated: createdJobs.length,
+          holidaysCreated: createdHolidays.length,
           policyId: policy.id,
-          profilesCreated: createdProfiles.map(p => p.id),
+          profilesCreated: createdProfiles.length,
         },
         ipAddress: getClientIp(req),
         userAgent: req.headers['user-agent'],
       });
 
       res.json({
-        message: 'Test data seeded successfully',
-        users: createdUsers.map(u => ({ id: u?.id, name: `${u?.firstName} ${u?.lastName}`, role: u?.role })),
-        policy: { id: policy.id, name: policy.policyName },
-        payProfiles: createdProfiles.map(p => ({ id: p.id, userId: p.userId, rate: p.baseHourlyRate })),
+        message: 'Full test company seeded successfully',
+        summary: {
+          users: { total: createdUsers.length, principals: 1, admins: 2, foremen: 3, tradespeople: 15, apprentices: 10, inactive: 2 },
+          jobs: { total: createdJobs.length, active: testJobs.filter(j => j.isActive).length, archived: testJobs.filter(j => !j.isActive).length },
+          holidays: createdHolidays.length,
+          payProfiles: createdProfiles.length,
+          policy: { id: policy.id, name: policy.policyName },
+        },
+        users: createdUsers.map(u => ({ id: u?.id, name: `${u?.firstName} ${u?.lastName}`, role: u?.role, isActive: u?.isActive, foremanUserId: (u as any)?.foremanUserId })),
       });
     } catch (error) {
       console.error("Error seeding test data:", error);
@@ -4946,6 +5102,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/admin/shift-settings', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
     try {
+      const userId = req.user.claims.sub;
       const allowedKeys = ['standard_shift_start', 'standard_shift_end', 'default_break_minutes', 'week_start_day', 'leave_hours_mode'];
       const updates: Record<string, string> = {};
       for (const [key, value] of Object.entries(req.body)) {
@@ -4956,9 +5113,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (Object.keys(updates).length === 0) {
         return res.status(400).json({ message: "No valid settings provided" });
       }
+
+      const beforeSettings = await storage.getShiftSettings();
       await storage.updateShiftSettings(updates);
-      const updated = await storage.getShiftSettings();
-      res.json(updated);
+      const afterSettings = await storage.getShiftSettings();
+
+      await storage.createAuditLog({
+        userId,
+        action: 'shift_settings_updated',
+        details: { before: beforeSettings, after: afterSettings, changes: updates },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json(afterSettings);
     } catch (error) {
       console.error("Error updating shift settings:", error);
       res.status(500).json({ message: "Failed to update shift settings" });

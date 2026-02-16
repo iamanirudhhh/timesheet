@@ -840,7 +840,7 @@ export class DatabaseStorage implements IStorage {
 
   async searchJobsByAddress(address: string): Promise<Job[]> {
     const searchTerm = `%${normalizeAddress(address)}%`;
-    return await db.select().from(jobs).where(ilike(jobs.normalizedAddress, searchTerm));
+    return await db.select().from(jobs).where(and(ilike(jobs.normalizedAddress, searchTerm), eq(jobs.isActive, true)));
   }
 
   async createJob(data: InsertJob): Promise<Job> {

@@ -1,0 +1,354 @@
+1) System Under Test (SUT) – Functional Inventory
+
+These are the “functions” we must test:
+
+Core
+
+Tenant/company setup (defaults: 07:00–15:30, breaks, working days)
+
+Roles/permissions (Principal Admin, Admin, Foreman, Employee, Apprentice)
+
+Employee onboarding + deactivation
+
+Job list / job location required
+
+Timesheet Wizard (7-day week builder, day types)
+
+Day type handling: Workday, Weekend, Public Holiday, Sick Leave, Annual Leave, RDO, LWOP
+
+Validation rules (server authoritative)
+
+Approvals workflow (Foreman → Admin → Lock)
+
+Admin edits + Employee legal approval of edit
+
+Audit log (who/what/when + before/after)
+
+Holiday calendar CRUD + auto-refill
+
+Export of Admin Approved weekly timesheets
+
+Reporting totals by category
+
+Non-functional
+
+Security (RBAC enforcement server-side)
+
+Data integrity (no duplicates, no silent overwrites)
+
+Concurrency / versioning (stale approval prevention)
+
+Performance (month-end export, many employees)
+
+Reliability (crash recovery, retry jobs)
+
+UX quality (clear errors, no ambiguous states)
+
+2) Test Environments & Data Sets
+Environments
+
+DEV: engineer sandbox
+
+UAT: customer-like environment with realistic data volumes
+
+PROD-like (optional): same config as production
+
+Standard Test Company Seed
+
+Create a seed dataset that mirrors real life:
+
+1 Principal Admin
+
+2 Admin/Payroll
+
+3 Foremen
+
+15 Tradesmen
+
+10 Apprentices
+
+20 Jobs across residential/commercial/civil
+
+5 holidays spread across the year
+
+Engineers must be able to reset UAT quickly.
+
+3) Defect Register – Mandatory Structure
+
+Each defect logged:
+
+ID, date, module, severity (Critical/High/Medium/Low)
+
+Steps to reproduce
+
+Expected vs actual
+
+Evidence (screenshot/video)
+
+Impact (financial/compliance/security)
+
+Fix version + retest result
+
+Severity definitions (business-grade)
+
+Critical: export wrong; unapproved exports; legal sign-off bypass; permission bypass; data loss
+
+High: blocks payroll workflow; incorrect day types; inconsistent totals
+
+Medium: confusing UX causing likely user error
+
+Low: cosmetic
+
+4) Scenario Library (Real-Life “Everything That Happens”)
+A) Company Setup Scenarios (SET)
+
+SET-01 Fresh company completes setup with required fields
+SET-02 Missing required fields blocks setup
+SET-03 Change standard shift defaults after staff already using system (impact audit + future weeks only)
+SET-04 Change default break minutes mid-year
+SET-05 Week start day validation (must remain Monday if locked)
+SET-06 Timezone setting impacts date/week boundaries (no date drift)
+
+Owner red flags tested: silent changes affecting payroll calculations.
+
+B) Roles & Permissions (PERM)
+
+PERM-01 Principal Admin can do everything
+PERM-02 Admin cannot edit roles/permissions
+PERM-03 Foreman cannot export or manage holidays
+PERM-04 Employee cannot see approvals pipeline
+PERM-05 Apprentice has same UI as employee but with supervisor requirement
+
+Abuse cases (must fail server-side):
+
+PERM-06 Employee hits admin endpoints via direct URL
+
+PERM-07 Foreman tries export endpoint
+
+PERM-08 Non-admin tries to add holiday via API
+
+PERM-09 IDOR test: user requests another user’s timesheet by ID
+
+Owner red flags: “hidden UI” is not security—API must enforce.
+
+C) Employee Lifecycle (EMP)
+
+EMP-01 Add new employee with mandatory fields
+EMP-02 Add apprentice (requires supervisor field each worked day)
+EMP-03 Disable employee account (login denied)
+EMP-04 Re-enable employee account (access restored)
+EMP-05 Terminated staff historical records remain exportable (read-only)
+EMP-06 Role change mid-week (correct permissions immediately)
+
+Owner red flags: terminated staff altering records; missing audit trail.
+
+D) Job/Project Setup (JOB)
+
+JOB-01 Add job with location required
+JOB-02 Edit job location—existing timesheets should reflect new display name but preserve stored reference
+JOB-03 Job archived—cannot be selected for new entries but old records remain valid
+JOB-04 Job mismatch: user selects wrong job then corrects—no duplication
+
+E) Holiday Calendar + Auto-Refill (HOL)
+
+HOL-01 Admin adds public holiday → new weeks classify correctly
+HOL-02 Holiday added after users already created timesheets → auto-refill updates unsubmitted weeks
+HOL-03 Holiday must NOT overwrite leave days
+HOL-04 Holiday must NOT wipe legitimate entered work hours; should mark “Worked Holiday” and require notes
+HOL-05 Holiday edited (name) updates labels only
+HOL-06 Holiday date changed triggers recalculation for old + new dates
+HOL-07 Holiday deactivated reverts ONLY auto-classified days
+HOL-08 Bulk refill date range tool works and respects locks/submissions
+
+Owner red flags: silent overwrites, broken historical accuracy.
+
+F) Timesheet Wizard – Week Builder (TSW)
+Default week generation
+
+TSW-01 Mon–Fri prefilled 07:00–15:30 + default break
+TSW-02 Sat/Sun default weekend “not worked”
+TSW-03 Public holiday day shows badge + correct default state
+TSW-04 User cannot submit without job location + signature/date
+
+Day entry variants (real work patterns)
+
+TSW-05 Standard day unchanged (fast submit)
+TSW-06 Early start day (06:00–15:30)
+TSW-07 Late finish day (07:00–18:00)
+TSW-08 No break entered → system enforces break policy (if required)
+TSW-09 Split day / two jobs in a day (supported or blocked with clear rule)
+TSW-10 Travel time fields (if present)
+TSW-11 Day notes required on certain conditions (worked holiday etc.)
+
+Leave variants
+
+TSW-12 Sick leave day: no job selectable
+TSW-13 Annual leave day: default hours auto-filled (if enabled)
+TSW-14 LWOP: hours = 0 allowed with note
+TSW-15 Leave spanning multiple days (Mon–Wed)
+TSW-16 Leave entered then reverted back to workday
+
+Weekend/public holiday worked
+
+TSW-17 Worked Saturday with job/hours
+TSW-18 Worked Sunday with job/hours
+TSW-19 Worked public holiday requires notes
+
+Validation/negative tests (must fail)
+
+TSW-20 End time before start time
+TSW-21 Break > shift length
+TSW-22 Missing job on workday
+TSW-23 Leave day + job attempted
+TSW-24 Submit week missing signature/date
+TSW-25 Duplicate day record injection (must be prevented)
+
+Owner red flags: double counting, inconsistent totals.
+
+G) Apprentice Supervisor Matching (APP-MATCH)
+
+APP-MATCH-01 Apprentice worked day requires supervisor name
+APP-MATCH-02 Apprentice selects supervisor user (if implemented)
+APP-MATCH-03 Hours mismatch triggers admin flag
+APP-MATCH-04 Mismatch tolerance boundary (0.25 hrs)
+APP-MATCH-05 Supervisor has no timesheet → flagged “Supervisor timesheet missing”
+APP-MATCH-06 Supervisor changed after submission requires re-check
+
+H) Approval Workflow (APR)
+Foreman queue
+
+APR-01 Foreman sees only assigned employees
+APR-02 Foreman approves week
+APR-03 Foreman rejects with comment
+APR-04 Employee resubmits after rejection
+APR-05 Foreman can’t approve if timesheet changed since loaded (stale data check)
+
+Admin approval
+
+APR-06 Admin approves foreman-approved week
+APR-07 Admin cannot approve without foreman approval (if enforced)
+APR-08 Admin locks record after approval
+APR-09 Principal override requires reason + audit log
+
+Admin edits with legal sign-off
+
+APR-10 Admin edits submitted week → becomes “Pending Employee Approval”
+APR-11 Employee approves edit → returns to approval flow
+APR-12 Admin tries to export edited-but-not-approved record (must be blocked)
+
+Owner red flags: legal sign-off bypass, approvals on stale content.
+
+I) Export & Reconciliation (EXP)
+
+EXP-01 Export includes ONLY Admin Approved weeks
+EXP-02 Export excludes pending, rejected, foreman-only approved
+EXP-03 Export totals match in-app totals exactly
+EXP-04 Export handles mixed day types in same week
+EXP-05 Export file opens in Excel without broken delimiters
+EXP-06 Export column schema stable across runs
+EXP-07 Export audit log records who exported and when
+EXP-08 Large export (100+ employees, 4 weeks) performance test
+
+Owner red flags: any mismatch = immediate no-go.
+
+J) Audit Log Integrity (AUD)
+
+AUD-01 Every critical action logged (create/edit/approve/export)
+AUD-02 Log includes before/after for edits
+AUD-03 Log is immutable (no delete/edit)
+AUD-04 Search/filter by user/date/action works
+AUD-05 Audit coverage for permission changes
+
+K) Data Integrity & Reliability (DATA)
+
+DATA-01 No duplicate timesheet weeks for same user/week start
+DATA-02 No duplicate day records per user/date
+DATA-03 Orphan prevention: deleting job/holiday doesn’t break old records
+DATA-04 Backups/restore test (if implemented)
+DATA-05 System handles partial failures gracefully (job queue retry)
+
+L) Concurrency & Real-World Multi-User (CONC)
+
+CONC-01 Employee editing while foreman reviewing → stale warning
+CONC-02 Two admins attempting approval simultaneously → only one succeeds
+CONC-03 Holiday refill runs while user is mid-edit → conflict resolution rules
+CONC-04 Network drop mid-submit → no duplicate submissions; safe retry
+
+M) Security & Privacy (SEC)
+
+SEC-01 RBAC enforced server-side for all endpoints
+SEC-02 IDOR checks for timesheet IDs
+SEC-03 Session timeout and re-auth flow
+SEC-04 Password reset flow (if present)
+SEC-05 Rate limiting on login (if implemented)
+SEC-06 PII access limited to admins
+
+5) Automated Testing Requirements (Code Quality Gate)
+
+Engineers must implement:
+
+Unit tests
+
+classifyDayType() priority rules
+
+time calculations (hours, breaks, rounding)
+
+validation rules per day type
+
+permission checks (RBAC)
+
+Integration tests
+
+week creation creates 7 days, correct day types
+
+holiday create triggers refill
+
+approval workflow state transitions
+
+admin edit → employee approval gating
+
+export returns only admin-approved
+
+End-to-end tests (Playwright/Cypress)
+
+new company setup + add staff
+
+employee submits week
+
+foreman approves
+
+admin approves
+
+export download + reconcile totals
+
+Quality gate: no merge if tests fail.
+
+6) Performance Benchmarks (Realistic)
+
+Minimum targets:
+
+Load week wizard: < 2 seconds
+
+Approval queue: < 2 seconds for 50 pending
+
+Export 100 employees × 1 week: < 10 seconds
+
+Holiday refill 200 timesheet days: < 5 seconds
+
+Log as High defect if exceeded consistently.
+
+7) Final “Smart Owner Go-Live Checklist”
+
+Must show:
+
+Reconciliation sheet proving export totals match app totals
+
+Evidence admin edits require employee approval
+
+Evidence unapproved cannot export
+
+Audit logs complete for all critical actions
+
+Permission bypass tests passed
+
+Holiday refill does not overwrite leave/worked entries

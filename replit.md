@@ -29,7 +29,19 @@ Preferred communication style: Simple, everyday language.
 - **D-004 Holiday normalization**: `normalizeDailyEntry` handles PUBLIC_HOLIDAY/COMPANY_HOLIDAY with workedFlag=false (zeroes hours, clears jobs).
 - **D-005 Concurrency protection**: Foreman/admin approve endpoints accept optional `expectedUpdatedAt` parameter; return 409 if timesheet was modified since last loaded.
 - **D-006 Server-side hours authority**: `normalizeDailyEntry` recalculates hours from start/finish/break server-side; `totalHours` is recalculated from normalized daily entries during submission.
+- **D-007 Weekend worked validation**: Server-side validation now recalculates hours from start/finish/break before checking weekend worked-flag requirement, so client can send `hours: 0` and server correctly validates.
 - **Export filtering**: CSV/PDF exports default to Approved-only status unless explicitly overridden.
+
+### Access & Security Hardening (Feb 2026)
+- **isActive enforcement**: Authentication middleware returns 403 "Account is deactivated" for users with isActive=false.
+- **Foreman middleware**: New `isForeman` middleware checks user has employees assigned via `getEmployeesByForeman` before allowing access to `/api/foreman/*` endpoints.
+- **Job filtering**: `searchJobsByAddress` filters by `isActive=true` to hide archived jobs from wizard job selection.
+- **Audit trail**: Shift settings changes logged as `shift_settings_updated` with before/after state in audit log.
+- **Export audit**: Payroll CSV and combined PDF exports logged with `export_payroll_csv` / `export_combined_pdf` actions.
+- **Admin approval gating**: Admin cannot approve a timesheet in `submitted` status when employee has a `foremanUserId` - must be `foreman_approved` first.
+
+### Expanded Seed Data (Feb 2026)
+- `POST /api/admin/seed-test-data` creates full test company: 31 users (1 Principal PA_1, 2 Admins AD_1/AD_2, 3 Foremen FM_A/FM_B/FM_C, 15 Tradespeople TR_1-15, 10 Apprentices AP_1-10 including 2 inactive TR_15/AP_10), 20 jobs (18 active, 2 archived), 5 holidays, foreman→employee assignments, pay profiles.
 
 ### Holiday Calendar System
 - **Unified holidays table**: Supersedes old public_holidays with `PUBLIC_HOLIDAY` and `COMPANY_HOLIDAY` types, isPaidDefault, defaultHours, notes, isActive, audit fields.
