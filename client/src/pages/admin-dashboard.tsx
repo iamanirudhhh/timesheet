@@ -36,6 +36,9 @@ import {
   Flag,
   HardHat,
   GraduationCap,
+  Calendar,
+  RefreshCw,
+  Trash2,
 } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Link } from "wouter";
@@ -502,6 +505,9 @@ export default function AdminDashboard() {
               Flags {adminFlags.filter((f: any) => f.status === 'open').length > 0 && (
                 <Badge variant="destructive" className="ml-1">{adminFlags.filter((f: any) => f.status === 'open').length}</Badge>
               )}
+            </TabsTrigger>
+            <TabsTrigger value="holidays" data-testid="tab-holidays" className="flex-1 min-w-0">
+              Holidays
             </TabsTrigger>
             <TabsTrigger value="settings" data-testid="tab-settings" className="flex-1 min-w-0">
               Settings
@@ -1144,6 +1150,10 @@ export default function AdminDashboard() {
             </Card>
           </TabsContent>
 
+          <TabsContent value="holidays" className="mt-4">
+            <HolidayCalendarTab />
+          </TabsContent>
+
           <TabsContent value="settings" className="mt-4">
             <SettingsTab />
           </TabsContent>
@@ -1237,17 +1247,484 @@ export default function AdminDashboard() {
   );
 }
 
-function SettingsTab() {
+function HolidayCalendarTab() {
   const { toast } = useToast();
-  const [holidayDialogOpen, setHolidayDialogOpen] = useState(false);
-  const [editingHoliday, setEditingHoliday] = useState<PublicHoliday | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingHoliday, setEditingHoliday] = useState<any>(null);
   const [hDate, setHDate] = useState("");
   const [hName, setHName] = useState("");
-  const [hRegion, setHRegion] = useState("");
+  const [hType, setHType] = useState("PUBLIC_HOLIDAY");
+  const [hIsPaid, setHIsPaid] = useState(true);
+  const [hDefaultHours, setHDefaultHours] = useState("");
+  const [hNotes, setHNotes] = useState("");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [activeFilter, setActiveFilter] = useState("active");
+  const [yearFilter, setYearFilter] = useState(String(new Date().getFullYear()));
+  const [viewMode, setViewMode] = useState<"list" | "month">("list");
 
-  const { data: holidays = [], isLoading: holidaysLoading } = useQuery<PublicHoliday[]>({
-    queryKey: ["/api/public-holidays"],
+  const queryParams = new URLSearchParams();
+  if (typeFilter !== "all") queryParams.set("type", typeFilter);
+  if (activeFilter === "active") queryParams.set("activeOnly", "true");
+  if (activeFilter === "inactive") queryParams.set("inactiveOnly", "true");
+  if (yearFilter && yearFilter !== "all") queryParams.set("year", yearFilter);
+  const queryString = queryParams.toString();
+
+  const holidayUrl = queryString ? `/api/admin/holidays?${queryString}` : "/api/admin/holidays";
+  const { data: holidays = [], isLoading } = useQuery<any[]>({
+    queryKey: ["/api/admin/holidays", queryString],
+    queryFn: async () => {
+      const res = await fetch(holidayUrl, { credentials: "include" });
+      if (!res.ok) throw new Error("Failed to load holidays");
+      return res.json();
+    },
   });
+
+  const createMutation = useMutation({
+    mutationFn: async (data: any) => apiRequest("POST", "/api/admin/holidays", data),
+    onSuccess: async (res) => {
+      const result = await res.json();
+      const msg = result.refillCount > 0
+        ? `Holiday added. ${result.refillCount} timesheet(s) updated.`
+        : "Holiday added.";
+      toast({ title: msg });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/holidays"] });
+      setDialogOpen(false);
+      resetForm();
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: async ({ id, ...data }: any) => apiRequest("PATCH", `/api/admin/holidays/${id}`, data),
+    onSuccess: async (res) => {
+      const result = await res.json();
+      const msg = result.refillCount > 0
+        ? `Holiday updated. ${result.refillCount} timesheet(s) updated.`
+        : "Holiday updated.";
+      toast({ title: msg });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/holidays"] });
+      setDialogOpen(false);
+      setEditingHoliday(null);
+      resetForm();
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const deactivateMutation = useMutation({
+    mutationFn: async (id: string) => apiRequest("POST", `/api/admin/holidays/${id}/deactivate`),
+    onSuccess: async (res) => {
+      const result = await res.json();
+      const msg = result.refillCount > 0
+        ? `Holiday deactivated. ${result.refillCount} timesheet(s) reverted.`
+        : "Holiday deactivated.";
+      toast({ title: msg });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/holidays"] });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => apiRequest("DELETE", `/api/admin/holidays/${id}`),
+    onSuccess: async (res) => {
+      const result = await res.json();
+      const msg = result.refillCount > 0
+        ? `Holiday deleted. ${result.refillCount} timesheet(s) reverted.`
+        : "Holiday deleted.";
+      toast({ title: msg });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/holidays"] });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const bulkRefillMutation = useMutation({
+    mutationFn: async () => apiRequest("POST", "/api/admin/holidays/bulk-refill"),
+    onSuccess: async (res) => {
+      const result = await res.json();
+      toast({
+        title: "Bulk Refill Complete",
+        description: `${result.totalRefilled} timesheet(s) updated across ${result.holidayCount} holidays.`,
+      });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const resetForm = () => {
+    setHDate("");
+    setHName("");
+    setHType("PUBLIC_HOLIDAY");
+    setHIsPaid(true);
+    setHDefaultHours("");
+    setHNotes("");
+  };
+
+  const openEdit = (h: any) => {
+    setEditingHoliday(h);
+    setHDate(h.date);
+    setHName(h.name);
+    setHType(h.type);
+    setHIsPaid(h.isPaid !== false);
+    setHDefaultHours(h.defaultHours != null ? String(h.defaultHours) : "");
+    setHNotes(h.notes || "");
+    setDialogOpen(true);
+  };
+
+  const openNew = () => {
+    setEditingHoliday(null);
+    resetForm();
+    setDialogOpen(true);
+  };
+
+  const handleSave = () => {
+    if (!hDate || !hName.trim()) return;
+    const payload: any = {
+      date: hDate,
+      name: hName.trim(),
+      type: hType,
+      isPaid: hIsPaid,
+      defaultHours: hDefaultHours ? parseFloat(hDefaultHours) : null,
+      notes: hNotes.trim() || null,
+    };
+    if (editingHoliday) {
+      updateMutation.mutate({ id: editingHoliday.id, ...payload });
+    } else {
+      createMutation.mutate(payload);
+    }
+  };
+
+  const formatDate = (dateStr: string) => {
+    const d = new Date(dateStr + "T00:00:00");
+    return d.toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  };
+
+  const currentYear = new Date().getFullYear();
+  const yearOptions = Array.from({ length: 5 }, (_, i) => currentYear - 1 + i);
+
+  const groupedByMonth: Record<string, any[]> = {};
+  if (viewMode === "month") {
+    holidays.forEach((h: any) => {
+      const month = h.date.substring(0, 7);
+      if (!groupedByMonth[month]) groupedByMonth[month] = [];
+      groupedByMonth[month].push(h);
+    });
+  }
+
+  const monthLabel = (ym: string) => {
+    const [y, m] = ym.split("-");
+    const d = new Date(parseInt(y), parseInt(m) - 1, 1);
+    return d.toLocaleDateString("en-AU", { month: "long", year: "numeric" });
+  };
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <Calendar className="w-5 h-5" />
+                Holiday Calendar
+              </CardTitle>
+              <CardDescription>Manage public and company holidays for automatic timesheet classification</CardDescription>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                variant="outline"
+                onClick={() => bulkRefillMutation.mutate()}
+                disabled={bulkRefillMutation.isPending}
+                data-testid="button-bulk-refill"
+              >
+                <RefreshCw className={`w-4 h-4 mr-1 ${bulkRefillMutation.isPending ? "animate-spin" : ""}`} />
+                {bulkRefillMutation.isPending ? "Refilling..." : "Bulk Refill"}
+              </Button>
+              <Button onClick={openNew} data-testid="button-add-holiday">
+                <Plus className="w-4 h-4 mr-1" /> Add Holiday
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex items-center gap-3 flex-wrap">
+            <Select value={typeFilter} onValueChange={setTypeFilter}>
+              <SelectTrigger className="w-[180px]" data-testid="select-holiday-type-filter">
+                <SelectValue placeholder="Type" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Types</SelectItem>
+                <SelectItem value="PUBLIC_HOLIDAY">Public Holiday</SelectItem>
+                <SelectItem value="COMPANY_HOLIDAY">Company Holiday</SelectItem>
+              </SelectContent>
+            </Select>
+
+            <Select value={activeFilter} onValueChange={setActiveFilter}>
+              <SelectTrigger className="w-[140px]" data-testid="select-holiday-active-filter">
+                <SelectValue placeholder="Status" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All</SelectItem>
+                <SelectItem value="active">Active</SelectItem>
+                <SelectItem value="inactive">Inactive</SelectItem>
+              </SelectContent>
+            </Select>
+
+            <Select value={yearFilter} onValueChange={setYearFilter}>
+              <SelectTrigger className="w-[120px]" data-testid="select-holiday-year-filter">
+                <SelectValue placeholder="Year" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Years</SelectItem>
+                {yearOptions.map((y) => (
+                  <SelectItem key={y} value={String(y)}>{y}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <div className="flex items-center gap-1 ml-auto">
+              <Button
+                variant={viewMode === "list" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setViewMode("list")}
+                data-testid="button-view-list"
+              >
+                List
+              </Button>
+              <Button
+                variant={viewMode === "month" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setViewMode("month")}
+                data-testid="button-view-month"
+              >
+                Month
+              </Button>
+            </div>
+          </div>
+
+          {isLoading ? (
+            <p className="text-center py-8 text-muted-foreground">Loading holidays...</p>
+          ) : holidays.length === 0 ? (
+            <p className="text-center py-8 text-muted-foreground" data-testid="text-no-holidays">
+              No holidays found. Add holidays to auto-classify timesheet days.
+            </p>
+          ) : viewMode === "list" ? (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Date</TableHead>
+                  <TableHead>Name</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Paid</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {holidays.map((h: any) => (
+                  <TableRow key={h.id} data-testid={`row-holiday-${h.id}`} className={!h.isActive ? "opacity-50" : ""}>
+                    <TableCell className="font-medium whitespace-nowrap">{formatDate(h.date)}</TableCell>
+                    <TableCell>
+                      <div>
+                        {h.name}
+                        {h.notes && (
+                          <p className="text-xs text-muted-foreground mt-0.5">{h.notes}</p>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={h.type === "PUBLIC_HOLIDAY" ? "default" : "secondary"}>
+                        {h.type === "PUBLIC_HOLIDAY" ? "Public" : "Company"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      {h.isPaid ? (
+                        <Badge variant="outline">Paid</Badge>
+                      ) : (
+                        <Badge variant="destructive">Unpaid</Badge>
+                      )}
+                      {h.defaultHours != null && (
+                        <span className="text-xs text-muted-foreground ml-1">({h.defaultHours}h)</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {h.isActive ? (
+                        <Badge variant="outline">Active</Badge>
+                      ) : (
+                        <Badge variant="destructive">Inactive</Badge>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1">
+                        <Button variant="ghost" size="icon" onClick={() => openEdit(h)} data-testid={`button-edit-holiday-${h.id}`}>
+                          <Edit className="w-4 h-4" />
+                        </Button>
+                        {h.isActive && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => {
+                              if (confirm(`Deactivate holiday "${h.name}"? Affected draft timesheets will be reverted.`)) {
+                                deactivateMutation.mutate(h.id);
+                              }
+                            }}
+                            data-testid={`button-deactivate-holiday-${h.id}`}
+                          >
+                            <ToggleLeft className="w-4 h-4" />
+                          </Button>
+                        )}
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => {
+                            if (confirm(`Permanently delete holiday "${h.name}"? This cannot be undone.`)) {
+                              deleteMutation.mutate(h.id);
+                            }
+                          }}
+                          data-testid={`button-delete-holiday-${h.id}`}
+                        >
+                          <Trash2 className="w-4 h-4 text-destructive" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          ) : (
+            <div className="space-y-6">
+              {Object.keys(groupedByMonth).sort().map((ym) => (
+                <div key={ym}>
+                  <h3 className="text-sm font-semibold mb-2 text-muted-foreground">{monthLabel(ym)}</h3>
+                  <div className="space-y-2">
+                    {groupedByMonth[ym].map((h: any) => (
+                      <Card key={h.id} className={`${!h.isActive ? "opacity-50" : ""}`}>
+                        <CardContent className="flex items-center justify-between gap-3 py-3 px-4 flex-wrap">
+                          <div className="flex items-center gap-3 flex-wrap">
+                            <span className="font-medium text-sm whitespace-nowrap">{formatDate(h.date)}</span>
+                            <span className="text-sm">{h.name}</span>
+                            <Badge variant={h.type === "PUBLIC_HOLIDAY" ? "default" : "secondary"}>
+                              {h.type === "PUBLIC_HOLIDAY" ? "Public" : "Company"}
+                            </Badge>
+                            {!h.isActive && <Badge variant="destructive">Inactive</Badge>}
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <Button variant="ghost" size="icon" onClick={() => openEdit(h)} data-testid={`button-edit-holiday-month-${h.id}`}>
+                              <Edit className="w-4 h-4" />
+                            </Button>
+                            {h.isActive && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => {
+                                  if (confirm(`Deactivate holiday "${h.name}"?`)) {
+                                    deactivateMutation.mutate(h.id);
+                                  }
+                                }}
+                              >
+                                <ToggleLeft className="w-4 h-4" />
+                              </Button>
+                            )}
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{editingHoliday ? "Edit Holiday" : "Add Holiday"}</DialogTitle>
+            <DialogDescription>
+              {editingHoliday ? "Update the holiday details." : "Create a new holiday for automatic timesheet classification."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div>
+              <label className="text-sm font-medium">Date *</label>
+              <Input type="date" value={hDate} onChange={(e) => setHDate(e.target.value)} data-testid="input-holiday-date" />
+            </div>
+            <div>
+              <label className="text-sm font-medium">Name *</label>
+              <Input value={hName} onChange={(e) => setHName(e.target.value)} placeholder="e.g. Australia Day" data-testid="input-holiday-name" />
+            </div>
+            <div>
+              <label className="text-sm font-medium">Type</label>
+              <Select value={hType} onValueChange={setHType}>
+                <SelectTrigger data-testid="select-holiday-type" className="mt-1">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="PUBLIC_HOLIDAY">Public Holiday</SelectItem>
+                  <SelectItem value="COMPANY_HOLIDAY">Company Holiday</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center gap-3">
+              <Checkbox
+                id="holiday-paid"
+                checked={hIsPaid}
+                onCheckedChange={(checked) => setHIsPaid(checked === true)}
+                data-testid="checkbox-holiday-paid"
+              />
+              <label htmlFor="holiday-paid" className="text-sm font-medium cursor-pointer">
+                Paid Holiday
+              </label>
+            </div>
+            <div>
+              <label className="text-sm font-medium">Default Hours (optional)</label>
+              <Input
+                type="number"
+                min="0"
+                max="24"
+                step="0.25"
+                value={hDefaultHours}
+                onChange={(e) => setHDefaultHours(e.target.value)}
+                placeholder="e.g. 8"
+                data-testid="input-holiday-hours"
+              />
+              <p className="text-xs text-muted-foreground mt-1">Leave blank to use standard shift hours</p>
+            </div>
+            <div>
+              <label className="text-sm font-medium">Notes (optional)</label>
+              <Textarea
+                value={hNotes}
+                onChange={(e) => setHNotes(e.target.value)}
+                placeholder="Additional notes about this holiday..."
+                data-testid="input-holiday-notes"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
+            <Button
+              onClick={handleSave}
+              disabled={!hDate || !hName.trim() || createMutation.isPending || updateMutation.isPending}
+              data-testid="button-save-holiday"
+            >
+              {(createMutation.isPending || updateMutation.isPending) ? "Saving..." : editingHoliday ? "Update" : "Add Holiday"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function SettingsTab() {
+  const { toast } = useToast();
 
   const { data: shiftSettings, isLoading: settingsLoading } = useQuery<Record<string, string>>({
     queryKey: ["/api/shift-settings"],
@@ -1267,50 +1744,6 @@ function SettingsTab() {
     setSettingsInitialized(true);
   }
 
-  const createHolidayMutation = useMutation({
-    mutationFn: async (data: { date: string; name: string; region?: string }) => {
-      return apiRequest("POST", "/api/admin/public-holidays", data);
-    },
-    onSuccess: () => {
-      toast({ title: "Holiday Added" });
-      queryClient.invalidateQueries({ queryKey: ["/api/public-holidays"] });
-      setHolidayDialogOpen(false);
-      resetHolidayForm();
-    },
-    onError: (err: Error) => {
-      toast({ title: "Error", description: err.message, variant: "destructive" });
-    },
-  });
-
-  const updateHolidayMutation = useMutation({
-    mutationFn: async ({ id, ...data }: { id: string; date?: string; name?: string; region?: string; isEnabled?: boolean }) => {
-      return apiRequest("PATCH", `/api/admin/public-holidays/${id}`, data);
-    },
-    onSuccess: () => {
-      toast({ title: "Holiday Updated" });
-      queryClient.invalidateQueries({ queryKey: ["/api/public-holidays"] });
-      setHolidayDialogOpen(false);
-      setEditingHoliday(null);
-      resetHolidayForm();
-    },
-    onError: (err: Error) => {
-      toast({ title: "Error", description: err.message, variant: "destructive" });
-    },
-  });
-
-  const deleteHolidayMutation = useMutation({
-    mutationFn: async (id: string) => {
-      return apiRequest("DELETE", `/api/admin/public-holidays/${id}`);
-    },
-    onSuccess: () => {
-      toast({ title: "Holiday Deleted" });
-      queryClient.invalidateQueries({ queryKey: ["/api/public-holidays"] });
-    },
-    onError: (err: Error) => {
-      toast({ title: "Error", description: err.message, variant: "destructive" });
-    },
-  });
-
   const saveShiftSettingsMutation = useMutation({
     mutationFn: async (data: Record<string, string>) => {
       return apiRequest("POST", "/api/admin/shift-settings", data);
@@ -1323,35 +1756,6 @@ function SettingsTab() {
       toast({ title: "Error", description: err.message, variant: "destructive" });
     },
   });
-
-  const resetHolidayForm = () => {
-    setHDate("");
-    setHName("");
-    setHRegion("");
-  };
-
-  const openEditHoliday = (h: PublicHoliday) => {
-    setEditingHoliday(h);
-    setHDate(h.date);
-    setHName(h.name);
-    setHRegion(h.region || "");
-    setHolidayDialogOpen(true);
-  };
-
-  const openNewHoliday = () => {
-    setEditingHoliday(null);
-    resetHolidayForm();
-    setHolidayDialogOpen(true);
-  };
-
-  const handleSaveHoliday = () => {
-    if (!hDate || !hName.trim()) return;
-    if (editingHoliday) {
-      updateHolidayMutation.mutate({ id: editingHoliday.id, date: hDate, name: hName.trim(), region: hRegion || undefined });
-    } else {
-      createHolidayMutation.mutate({ date: hDate, name: hName.trim(), region: hRegion || undefined });
-    }
-  };
 
   const handleSaveShiftSettings = () => {
     saveShiftSettingsMutation.mutate({
@@ -1449,114 +1853,6 @@ function SettingsTab() {
           )}
         </CardContent>
       </Card>
-
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between gap-3 flex-wrap">
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                <FileText className="w-5 h-5" />
-                Public Holidays
-              </CardTitle>
-              <CardDescription>Manage public holidays for automatic day classification</CardDescription>
-            </div>
-            <Button onClick={openNewHoliday} data-testid="button-add-holiday">
-              <Plus className="w-4 h-4 mr-1" /> Add Holiday
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {holidaysLoading ? (
-            <p className="text-center py-8 text-muted-foreground">Loading...</p>
-          ) : holidays.length === 0 ? (
-            <p className="text-center py-8 text-muted-foreground" data-testid="text-no-holidays">
-              No public holidays configured. Add holidays to auto-classify timesheet days.
-            </p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Region</TableHead>
-                  <TableHead>Enabled</TableHead>
-                  <TableHead>Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {holidays.map((h) => (
-                  <TableRow key={h.id} data-testid={`row-holiday-${h.id}`}>
-                    <TableCell className="font-medium">{h.date}</TableCell>
-                    <TableCell>{h.name}</TableCell>
-                    <TableCell>{h.region || "All"}</TableCell>
-                    <TableCell>
-                      <Switch
-                        checked={h.isEnabled}
-                        onCheckedChange={(checked) => updateHolidayMutation.mutate({ id: h.id, isEnabled: checked })}
-                        data-testid={`switch-holiday-${h.id}`}
-                      />
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-1">
-                        <Button variant="ghost" size="icon" onClick={() => openEditHoliday(h)} data-testid={`button-edit-holiday-${h.id}`}>
-                          <Edit className="w-4 h-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => {
-                            if (confirm(`Delete holiday "${h.name}"?`)) {
-                              deleteHolidayMutation.mutate(h.id);
-                            }
-                          }}
-                          data-testid={`button-delete-holiday-${h.id}`}
-                        >
-                          <XCircle className="w-4 h-4 text-destructive" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
-
-      <Dialog open={holidayDialogOpen} onOpenChange={setHolidayDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{editingHoliday ? "Edit Public Holiday" : "Add Public Holiday"}</DialogTitle>
-            <DialogDescription>
-              {editingHoliday ? "Update the holiday details." : "Enter the date and name for the public holiday."}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div>
-              <label className="text-sm font-medium">Date *</label>
-              <Input type="date" value={hDate} onChange={(e) => setHDate(e.target.value)} data-testid="input-holiday-date" />
-            </div>
-            <div>
-              <label className="text-sm font-medium">Name *</label>
-              <Input value={hName} onChange={(e) => setHName(e.target.value)} placeholder="e.g. Australia Day" data-testid="input-holiday-name" />
-            </div>
-            <div>
-              <label className="text-sm font-medium">Region (optional)</label>
-              <Input value={hRegion} onChange={(e) => setHRegion(e.target.value)} placeholder="e.g. NSW, ACT" data-testid="input-holiday-region" />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setHolidayDialogOpen(false)}>Cancel</Button>
-            <Button
-              onClick={handleSaveHoliday}
-              disabled={!hDate || !hName.trim() || createHolidayMutation.isPending || updateHolidayMutation.isPending}
-              data-testid="button-save-holiday"
-            >
-              {(createHolidayMutation.isPending || updateHolidayMutation.isPending) ? "Saving..." : editingHoliday ? "Update" : "Add Holiday"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

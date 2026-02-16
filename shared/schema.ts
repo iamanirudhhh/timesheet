@@ -8,6 +8,7 @@ import {
   text,
   integer,
   decimal,
+  real,
   date,
   boolean,
 } from "drizzle-orm/pg-core";
@@ -409,6 +410,7 @@ export const DAY_TYPE = {
   WORKDAY: 'workday',
   WEEKEND: 'weekend',
   PUBLIC_HOLIDAY: 'public_holiday',
+  COMPANY_HOLIDAY: 'company_holiday',
   SICK_LEAVE: 'sick_leave',
   ANNUAL_LEAVE: 'annual_leave',
   RDO: 'rdo',
@@ -422,15 +424,26 @@ export const DAY_TYPE_VALUES = Object.values(DAY_TYPE) as [string, ...string[]];
 export const DAY_TYPE_LABELS: Record<string, string> = {
   workday: 'Workday',
   weekend: 'Weekend (Worked)',
-  public_holiday: 'Public Holiday (Worked)',
+  public_holiday: 'Public Holiday',
+  company_holiday: 'Company Holiday',
   sick_leave: 'Sick Leave',
   annual_leave: 'Annual Leave',
   rdo: 'RDO',
   lwop: 'Leave Without Pay',
 };
 
+export const HOLIDAY_TYPE = {
+  PUBLIC_HOLIDAY: 'PUBLIC_HOLIDAY',
+  COMPANY_HOLIDAY: 'COMPANY_HOLIDAY',
+} as const;
+
+export type HolidayType = typeof HOLIDAY_TYPE[keyof typeof HOLIDAY_TYPE];
+
+export const HOLIDAY_TYPE_VALUES = Object.values(HOLIDAY_TYPE) as [string, ...string[]];
+
 export const LEAVE_DAY_TYPES = [DAY_TYPE.SICK_LEAVE, DAY_TYPE.ANNUAL_LEAVE, DAY_TYPE.RDO, DAY_TYPE.LWOP] as const;
-export const WORKED_DAY_TYPES = [DAY_TYPE.WORKDAY, DAY_TYPE.WEEKEND, DAY_TYPE.PUBLIC_HOLIDAY] as const;
+export const HOLIDAY_DAY_TYPES = [DAY_TYPE.PUBLIC_HOLIDAY, DAY_TYPE.COMPANY_HOLIDAY] as const;
+export const WORKED_DAY_TYPES = [DAY_TYPE.WORKDAY, DAY_TYPE.WEEKEND, DAY_TYPE.PUBLIC_HOLIDAY, DAY_TYPE.COMPANY_HOLIDAY] as const;
 
 // Calendar day kind (physical day - not changeable by user)
 export const CALENDAR_DAY_KIND = {
@@ -451,7 +464,7 @@ export const dailyEntrySchema = z.object({
   leaveType: z.enum(['none', 'sick', 'annual', 'personal', 'rdo', 'other']).optional(),
   headSupervisorUserId: z.string().optional(),
   headSupervisorName: z.string().optional(),
-  dayType: z.enum(['weekday', 'saturday', 'sunday', 'public_holiday', 'workday', 'weekend', 'sick_leave', 'annual_leave', 'rdo', 'lwop']).optional(),
+  dayType: z.string().optional(),
   workedFlag: z.boolean().optional(),
   calendarDayKind: z.enum(['weekday', 'saturday', 'sunday']).optional(),
   supervisorName: z.string().optional(),
@@ -460,6 +473,10 @@ export const dailyEntrySchema = z.object({
     message: z.string(),
     severity: z.enum(['info', 'warning', 'error']).optional(),
   })).optional(),
+  holidayId: z.string().optional(),
+  holidayName: z.string().optional(),
+  holidayType: z.string().optional(),
+  isAutoClassified: z.boolean().optional(),
   isPublicHoliday: z.boolean().optional(),
   publicHolidayName: z.string().optional(),
 });
@@ -806,26 +823,35 @@ export const insertEmployeePayProfileSchema = createInsertSchema(employeePayProf
   updatedAt: true,
 });
 
-// Public Holidays table - for auto-classification of day types
-export const publicHolidays = pgTable("public_holidays", {
+// Holidays table - centralized holiday calendar (public + company holidays)
+export const holidays = pgTable("holidays", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   date: date("date").notNull(),
   name: varchar("name").notNull(),
-  region: varchar("region"), // NSW, ACT, VIC, etc. (optional for future use)
-  isEnabled: boolean("is_enabled").default(true).notNull(),
-  createdBy: varchar("created_by").references(() => users.id),
+  type: varchar("type").notNull().default('PUBLIC_HOLIDAY'), // PUBLIC_HOLIDAY or COMPANY_HOLIDAY
+  isPaidDefault: boolean("is_paid_default").default(true).notNull(),
+  defaultHours: real("default_hours"), // null = use standard shift hours
+  notes: text("notes"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdByUserId: varchar("created_by_user_id").references(() => users.id),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
-export type PublicHoliday = typeof publicHolidays.$inferSelect;
-export type InsertPublicHoliday = typeof publicHolidays.$inferInsert;
+export type Holiday = typeof holidays.$inferSelect;
+export type InsertHoliday = typeof holidays.$inferInsert;
 
-export const insertPublicHolidaySchema = createInsertSchema(publicHolidays).omit({
+export const insertHolidaySchema = createInsertSchema(holidays).omit({
   id: true,
   createdAt: true,
   updatedAt: true,
 });
+
+// Keep legacy alias for backward compatibility during migration
+export const publicHolidays = holidays;
+export type PublicHoliday = Holiday;
+export type InsertPublicHoliday = InsertHoliday;
+export const insertPublicHolidaySchema = insertHolidaySchema;
 
 // Standard shift settings keys
 export const SHIFT_SETTINGS_KEYS = {

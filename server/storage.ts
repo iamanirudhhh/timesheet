@@ -19,6 +19,7 @@ import {
   adminFlags,
   overtimePolicies,
   employeePayProfiles,
+  holidays,
   publicHolidays,
   type User,
   type UpsertUser,
@@ -60,6 +61,8 @@ import {
   type InsertOvertimePolicy,
   type EmployeePayProfile,
   type InsertEmployeePayProfile,
+  type Holiday,
+  type InsertHoliday,
   type PublicHoliday,
   type InsertPublicHoliday,
   USER_ROLES,
@@ -1080,53 +1083,118 @@ export class DatabaseStorage implements IStorage {
     await db.delete(employeePayProfiles).where(eq(employeePayProfiles.id, id));
   }
 
-  async getPublicHolidays(options?: { enabledOnly?: boolean; year?: number }): Promise<PublicHoliday[]> {
+  // Holiday methods (unified public + company holidays)
+  async getHolidays(options?: { activeOnly?: boolean; inactiveOnly?: boolean; year?: number; type?: string }): Promise<Holiday[]> {
     const conditions = [];
-    if (options?.enabledOnly) {
-      conditions.push(eq(publicHolidays.isEnabled, true));
+    if (options?.inactiveOnly) {
+      conditions.push(eq(holidays.isActive, false));
+    } else if (options?.activeOnly !== false) {
+      conditions.push(eq(holidays.isActive, true));
     }
     if (options?.year) {
-      conditions.push(sql`EXTRACT(YEAR FROM ${publicHolidays.date}::date) = ${options.year}`);
+      conditions.push(sql`EXTRACT(YEAR FROM ${holidays.date}::date) = ${options.year}`);
+    }
+    if (options?.type) {
+      conditions.push(eq(holidays.type, options.type));
     }
     return await db
       .select()
-      .from(publicHolidays)
+      .from(holidays)
       .where(conditions.length > 0 ? and(...conditions) : undefined)
-      .orderBy(publicHolidays.date);
+      .orderBy(holidays.date);
   }
 
-  async getPublicHolidayById(id: string): Promise<PublicHoliday | undefined> {
-    const [holiday] = await db.select().from(publicHolidays).where(eq(publicHolidays.id, id));
+  async getHolidayById(id: string): Promise<Holiday | undefined> {
+    const [holiday] = await db.select().from(holidays).where(eq(holidays.id, id));
     return holiday;
   }
 
-  async getPublicHolidaysForDateRange(startDate: string, endDate: string): Promise<PublicHoliday[]> {
+  async getHolidaysForDateRange(startDate: string, endDate: string): Promise<Holiday[]> {
     return await db
       .select()
-      .from(publicHolidays)
+      .from(holidays)
       .where(and(
-        eq(publicHolidays.isEnabled, true),
-        sql`${publicHolidays.date} >= ${startDate}::date AND ${publicHolidays.date} <= ${endDate}::date`
+        eq(holidays.isActive, true),
+        sql`${holidays.date} >= ${startDate}::date AND ${holidays.date} <= ${endDate}::date`
       ))
-      .orderBy(publicHolidays.date);
+      .orderBy(holidays.date);
   }
 
-  async createPublicHoliday(data: InsertPublicHoliday): Promise<PublicHoliday> {
-    const [holiday] = await db.insert(publicHolidays).values(data).returning();
+  async getHolidayForDate(date: string): Promise<Holiday | null> {
+    const [holiday] = await db
+      .select()
+      .from(holidays)
+      .where(and(
+        eq(holidays.isActive, true),
+        sql`${holidays.date}::date = ${date}::date`
+      ));
+    return holiday || null;
+  }
+
+  async createHoliday(data: InsertHoliday): Promise<Holiday> {
+    const [holiday] = await db.insert(holidays).values(data).returning();
     return holiday;
   }
 
-  async updatePublicHoliday(id: string, data: Partial<InsertPublicHoliday>): Promise<PublicHoliday> {
+  async updateHoliday(id: string, data: Partial<InsertHoliday>): Promise<Holiday> {
     const [holiday] = await db
-      .update(publicHolidays)
+      .update(holidays)
       .set({ ...data, updatedAt: new Date() })
-      .where(eq(publicHolidays.id, id))
+      .where(eq(holidays.id, id))
       .returning();
     return holiday;
   }
 
+  async deactivateHoliday(id: string): Promise<Holiday> {
+    const [holiday] = await db
+      .update(holidays)
+      .set({ isActive: false, updatedAt: new Date() })
+      .where(eq(holidays.id, id))
+      .returning();
+    return holiday;
+  }
+
+  async deleteHoliday(id: string): Promise<void> {
+    await db.delete(holidays).where(eq(holidays.id, id));
+  }
+
+  // Legacy aliases for backward compatibility
+  async getPublicHolidays(options?: { enabledOnly?: boolean; year?: number }): Promise<Holiday[]> {
+    return this.getHolidays({ activeOnly: options?.enabledOnly, year: options?.year });
+  }
+
+  async getPublicHolidayById(id: string): Promise<Holiday | undefined> {
+    return this.getHolidayById(id);
+  }
+
+  async getPublicHolidaysForDateRange(startDate: string, endDate: string): Promise<Holiday[]> {
+    return this.getHolidaysForDateRange(startDate, endDate);
+  }
+
+  async createPublicHoliday(data: any): Promise<Holiday> {
+    return this.createHoliday({
+      ...data,
+      type: 'PUBLIC_HOLIDAY',
+      isActive: data.isEnabled !== undefined ? data.isEnabled : true,
+      createdByUserId: data.createdBy,
+    });
+  }
+
+  async updatePublicHoliday(id: string, data: any): Promise<Holiday> {
+    const mapped: any = { ...data };
+    if (data.isEnabled !== undefined) {
+      mapped.isActive = data.isEnabled;
+      delete mapped.isEnabled;
+    }
+    if (data.createdBy !== undefined) {
+      mapped.createdByUserId = data.createdBy;
+      delete mapped.createdBy;
+    }
+    return this.updateHoliday(id, mapped);
+  }
+
   async deletePublicHoliday(id: string): Promise<void> {
-    await db.delete(publicHolidays).where(eq(publicHolidays.id, id));
+    return this.deleteHoliday(id);
   }
 
   async getShiftSettings(): Promise<Record<string, string>> {

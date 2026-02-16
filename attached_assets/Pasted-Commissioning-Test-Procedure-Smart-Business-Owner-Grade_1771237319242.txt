@@ -1,0 +1,333 @@
+Commissioning Test Procedure (Smart Business Owner Grade)
+
+1) Mandatory: Defect Register (Record Everything)
+
+Create a “Defect Register” (in-app or spreadsheet)
+
+Each issue found must be logged with:
+	•	Defect ID (AUTO: D-001, D-002…)
+	•	Date found
+	•	Tester
+	•	Module (Setup / Timesheets / Approvals / Export / Holidays / Permissions)
+	•	Severity
+	•	Critical = payroll/export wrong OR compliance risk OR data loss
+	•	High = blocks workflow OR could cause money leakage
+	•	Medium = confusing UI / inconsistent behaviour
+	•	Low = cosmetic
+	•	Repro steps
+	•	Expected result
+	•	Actual result
+	•	Evidence (screenshot / screen recording)
+	•	Financial/Compliance impact (1 line)
+	•	Status (Open/In Progress/Fixed/Retest/Closed)
+	•	Fix version
+
+Pass rule: No Critical/High defects open at go-live.
+
+⸻
+
+2) Smart Owner “Red Flag” Test Areas (Must Include)
+
+A) Money Leakage Tests (Margins / Payroll accuracy)
+
+TC-MONEY-01: Break deduction accuracy
+
+Steps
+	1.	Enter a standard day 07:00–15:30 with 30 min break
+	2.	Confirm paid hours compute correctly (e.g., 8.0 hours)
+	3.	Try break = 0, break = 120, break = 600
+
+Expected
+	•	No negative hours
+	•	Break cannot exceed shift length
+	•	Rounding consistent (e.g., to 0.01 hr or 0.25 hr — whichever your rule is)
+
+Log defects if
+	•	Paid hours inconsistent between UI and export
+	•	Rounding changes across screens
+
+⸻
+
+TC-MONEY-02: Time rounding policy consistency
+
+Steps
+	1.	Enter 07:02–15:29
+	2.	Enter 07:07–15:33
+	3.	Compare totals in:
+	•	day page
+	•	week summary
+	•	admin approval view
+	•	export file
+
+Expected
+	•	Same rounding policy everywhere (explicitly documented)
+
+Log defects if
+	•	Totals differ between UI vs export
+	•	Rounding changes depending on role view
+
+⸻
+
+TC-MONEY-03: Duplicate day entries / double counting
+
+Steps
+	1.	Create a week
+	2.	Attempt to add a second record for same date (via UI or direct route)
+	3.	Attempt to submit
+
+Expected
+	•	System prevents duplicate “same employee + same date” records
+
+Log defects if
+	•	Export doubles hours
+	•	Dashboard totals inflate
+
+⸻
+
+TC-MONEY-04: Cross-midnight shifts (edge case)
+
+Steps
+	1.	Enter 22:00–02:00 next day (if allowed)
+OR confirm system blocks and instructs correct method.
+
+Expected
+	•	Either supported cleanly or blocked with clear instructions
+
+Log defects if
+	•	Hours compute incorrectly or date shifts silently
+
+⸻
+
+B) Compliance & Legal Controls (audit-grade)
+
+TC-COMP-01: Admin edit without employee approval (must NOT be possible)
+
+Steps
+	1.	Employee submits week
+	2.	Admin edits Monday hours
+	3.	Attempt to export without employee sign-off
+
+Expected
+	•	Export blocked OR timesheet remains “Pending Employee Approval”
+	•	Audit log captures before/after and approval requirement
+
+Log defects if
+	•	Edited record exports without employee approval
+	•	Audit log missing field-level deltas
+
+⸻
+
+TC-COMP-02: Approval integrity
+
+Steps
+	1.	Foreman approves week
+	2.	Admin approves week
+	3.	Attempt employee edit after approval
+
+Expected
+	•	Locked
+	•	Any override requires Principal Admin + reason + audit log
+
+Log defects if
+	•	Employee can alter approved records
+	•	Admin can alter approved records without override logging
+
+⸻
+
+TC-COMP-03: Audit log completeness (business owner test)
+
+Steps
+Trigger actions:
+	•	Create user
+	•	Disable user
+	•	Change permissions
+	•	Create holiday
+	•	Submit timesheet
+	•	Reject timesheet
+	•	Approve timesheet
+	•	Edit submitted timesheet
+	•	Employee approves edit
+	•	Export approved week
+
+Expected
+Every action creates an immutable audit entry with:
+	•	who / when / what / target
+	•	before/after for edits
+	•	reason fields where relevant
+
+Log defects if
+	•	Any critical action missing from audit
+	•	Log entries too vague to prove compliance
+
+⸻
+
+C) Permission Bypass Tests (a smart owner will try break it)
+
+TC-PERM-01: Direct URL / API access
+
+Steps
+	1.	Log in as Employee
+	2.	Attempt to open admin URLs (holiday page, export page, permissions page)
+	3.	Attempt direct API calls (if visible in network tab)
+
+Expected
+	•	Denied server-side (not just hidden in UI)
+
+Log defects if
+	•	Any admin data loads
+	•	Export works for non-admin
+	•	Permission changes possible via API
+
+⸻
+
+TC-PERM-02: Role boundary tests
+
+Steps
+	•	Foreman tries export
+	•	Admin tries role editor
+	•	Employee tries approval queue
+
+Expected
+	•	Correct denials + logged
+
+Log defects if
+	•	Grey-area access exists
+
+⸻
+
+D) Holiday & Refill Tests (silent payroll killers)
+
+TC-HOL-01: Holiday entered after timesheets already created
+
+Steps
+	1.	Employee creates week (holiday not yet entered)
+	2.	Admin adds holiday on Wednesday
+	3.	Check that Wednesday changes to PUBLIC_HOLIDAY for unsubmitted weeks
+
+Expected
+	•	Auto-refill triggers and updates correctly
+	•	Does not overwrite leave days
+	•	Does not delete already-entered legitimate work hours
+
+Log defects if
+	•	Holiday fails to apply
+	•	Work hours wiped
+	•	Leave overwritten
+
+⸻
+
+TC-HOL-02: Holiday deactivated
+
+Steps
+	1.	Admin deactivates the holiday
+	2.	Verify affected days revert:
+	•	to WORKDAY if Mon–Fri
+	•	to WEEKEND if Sat/Sun
+
+Expected
+	•	Only auto-classified days revert
+	•	Manual overrides remain intact
+
+Log defects if
+	•	Day types don’t revert or revert incorrectly
+
+⸻
+
+E) Workflow Abuse & Operational Reality Tests
+
+TC-WF-01: Rejection loop and comments
+
+Steps
+	1.	Foreman rejects with comment
+	2.	Employee edits and resubmits
+	3.	Admin views history
+
+Expected
+	•	Clear status history with comments preserved
+
+Log defects if
+	•	Comments disappear
+	•	Status history overwritten
+
+⸻
+
+TC-WF-02: Concurrency test (real world)
+
+Steps
+	1.	Employee edits day while Foreman is reviewing
+	2.	Foreman tries approve
+
+Expected
+	•	System warns “Timesheet changed since opened” OR uses versioning
+
+Log defects if
+	•	Approvals happen on stale data
+	•	Mixed state occurs
+
+⸻
+
+3) Export “Owner Audit” Tests (most important)
+
+TC-EXP-01: Export includes ONLY Admin Approved + fully compliant timesheets
+
+Steps
+	1.	Leave one week foreman-approved only
+	2.	Leave one week pending employee edit approval
+	3.	Export approved weekly timesheets
+
+Expected
+	•	Export includes ONLY fully admin-approved and legally compliant records
+
+Log defects if
+	•	Any non-approved record exports
+	•	Any “pending employee approval” exports
+
+⸻
+
+TC-EXP-02: Export reconciliation pack (the smart-owner killer check)
+
+Steps
+For each employee:
+	1.	Record in-app totals by category:
+	•	ordinary
+	•	weekend
+	•	public holiday worked
+	•	sick leave
+	•	annual leave
+	2.	Export file
+	3.	Reconcile totals to the cent/hour
+
+Expected
+	•	Exact match
+
+Log defects if
+	•	Any mismatch, rounding drift, missing categories, or duplicated rows
+
+⸻
+
+4) Required Deliverable: “Commissioning Evidence Pack”
+
+At the end of testing produce:
+	1.	Defect Register (all issues logged)
+	2.	Export reconciliation worksheet (proof totals match)
+	3.	Screenshots showing:
+	•	role permissions
+	•	holiday entry
+	•	approval statuses
+	•	audit logs
+	4.	Final Go/No-Go checklist signed by tester/admin
+
+⸻
+
+5) Severity Rules (Business Owner Definition)
+	•	Critical (Stop Go-Live):
+	•	Export totals wrong
+	•	Unapproved timesheets export
+	•	Admin edits export without employee approval
+	•	Approved records editable
+	•	Permission bypass exposes payroll/employee data
+	•	Holiday refill overwrites entered hours/leave
+	•	High:
+	•	Users can submit without required fields/signature/job location
+	•	Day types misclassify
+	•	Break/rounding inconsistent across screens

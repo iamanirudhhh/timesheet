@@ -22,8 +22,8 @@ import { Link } from "wouter";
 import { USER_ROLES } from "@shared/schema";
 import { SignaturePad } from "@/components/signature-pad";
 import { FileAttachments, type Attachment } from "@/components/file-attachments";
-import type { DailyEntry, Job, PublicHoliday } from "@shared/schema";
-import { DAY_TYPE, DAY_TYPE_VALUES, DAY_TYPE_LABELS, LEAVE_DAY_TYPES, WORKED_DAY_TYPES } from "@shared/schema";
+import type { DailyEntry, Job, Holiday } from "@shared/schema";
+import { DAY_TYPE, DAY_TYPE_VALUES, DAY_TYPE_LABELS, LEAVE_DAY_TYPES, WORKED_DAY_TYPES, HOLIDAY_DAY_TYPES, HOLIDAY_TYPE } from "@shared/schema";
 import { Switch } from "@/components/ui/switch";
 
 const toNumberOrUndefined = (val: any): number | undefined => {
@@ -49,6 +49,13 @@ const dailyEntrySchema = z.object({
   leaveType: z.enum(['none', 'sick', 'annual', 'personal', 'rdo', 'other']).optional(),
   dayType: z.enum(DAY_TYPE_VALUES).optional(),
   workedFlag: z.boolean().optional(),
+  holidayId: z.string().optional(),
+  holidayName: z.string().optional(),
+  holidayType: z.string().optional(),
+  isAutoClassified: z.boolean().optional(),
+  isPublicHoliday: z.boolean().optional(),
+  publicHolidayName: z.string().optional(),
+  isPaid: z.boolean().optional(),
 }).refine(
   (data) => {
     if (data.leaveType === 'other') {
@@ -260,8 +267,8 @@ export default function TimesheetPage() {
     queryKey: ["/api/shift-settings"],
   });
 
-  const { data: publicHolidays = [] } = useQuery<PublicHoliday[]>({
-    queryKey: ["/api/public-holidays"],
+  const { data: holidayCalendar = [] } = useQuery<Holiday[]>({
+    queryKey: ["/api/holidays"],
   });
 
   const getStandardHours = (): number => {
@@ -274,23 +281,24 @@ export default function TimesheetPage() {
     return Math.max(0, ((eh * 60 + em) - (sh * 60 + sm) - brk) / 60);
   };
 
-  const getDefaultDayType = (dayName: string, weekEndingStr: string): { dayType: string; isPublicHoliday: boolean; publicHolidayName?: string } => {
-    if (!weekEndingStr) return { dayType: DAY_TYPE.WORKDAY, isPublicHoliday: false };
+  const getDefaultDayType = (dayName: string, weekEndingStr: string): { dayType: string; holidayId?: string; holidayName?: string; holidayType?: string; isAutoClassified: boolean } => {
+    if (!weekEndingStr) return { dayType: DAY_TYPE.WORKDAY, isAutoClassified: true };
     const we = new Date(weekEndingStr + 'T00:00:00');
     const dayIndex = DAYS.indexOf(dayName as typeof DAYS[number]);
-    if (dayIndex < 0) return { dayType: DAY_TYPE.WORKDAY, isPublicHoliday: false };
+    if (dayIndex < 0) return { dayType: DAY_TYPE.WORKDAY, isAutoClassified: true };
     const dayDate = new Date(we);
     dayDate.setDate(we.getDate() - DAY_OFFSETS[dayName]);
     const dateStr = dayDate.toISOString().split('T')[0];
-    const holiday = publicHolidays.find(h => h.isEnabled && h.date === dateStr);
+    const holiday = holidayCalendar.find(h => h.isActive && h.date === dateStr);
     if (holiday) {
-      return { dayType: DAY_TYPE.PUBLIC_HOLIDAY, isPublicHoliday: true, publicHolidayName: holiday.name };
+      const dayType = holiday.type === HOLIDAY_TYPE.COMPANY_HOLIDAY ? DAY_TYPE.COMPANY_HOLIDAY : DAY_TYPE.PUBLIC_HOLIDAY;
+      return { dayType, holidayId: holiday.id, holidayName: holiday.name, holidayType: holiday.type, isAutoClassified: true };
     }
     const dayOfWeek = dayDate.getDay();
     if (dayOfWeek === 0 || dayOfWeek === 6) {
-      return { dayType: DAY_TYPE.WEEKEND, isPublicHoliday: false };
+      return { dayType: DAY_TYPE.WEEKEND, isAutoClassified: true };
     }
-    return { dayType: DAY_TYPE.WORKDAY, isPublicHoliday: false };
+    return { dayType: DAY_TYPE.WORKDAY, isAutoClassified: true };
   };
 
   const preClassifyWeek = (weekEndingStr: string) => {
@@ -300,12 +308,15 @@ export default function TimesheetPage() {
     const defaultEnd = shiftSettings?.standard_shift_end || '15:30';
     const defaultBreak = parseInt(shiftSettings?.default_break_minutes || '30');
     DAYS.forEach(day => {
-      const { dayType, isPublicHoliday, publicHolidayName } = getDefaultDayType(day, weekEndingStr);
+      const classification = getDefaultDayType(day, weekEndingStr);
+      const { dayType, holidayId, holidayName, holidayType, isAutoClassified } = classification;
       form.setValue(`${day}.dayType`, dayType);
-      form.setValue(`${day}.isPublicHoliday`, isPublicHoliday);
-      if (publicHolidayName) {
-        form.setValue(`${day}.publicHolidayName`, publicHolidayName);
-      }
+      form.setValue(`${day}.isAutoClassified`, isAutoClassified);
+      form.setValue(`${day}.holidayId`, holidayId || undefined);
+      form.setValue(`${day}.holidayName`, holidayName || undefined);
+      form.setValue(`${day}.holidayType`, holidayType || undefined);
+      form.setValue(`${day}.isPublicHoliday`, !!holidayId);
+      form.setValue(`${day}.publicHolidayName`, holidayName || undefined);
       if (dayType === DAY_TYPE.WORKDAY) {
         form.setValue(`${day}.workedFlag`, true);
         const currentStart = form.getValues(`${day}.start`);
@@ -322,7 +333,7 @@ export default function TimesheetPage() {
         form.setValue(`${day}.workedFlag`, false);
         form.setValue(`${day}.hours`, 0);
         form.setValue(`${day}.jobs`, []);
-      } else if (dayType === DAY_TYPE.PUBLIC_HOLIDAY) {
+      } else if (dayType === DAY_TYPE.PUBLIC_HOLIDAY || dayType === DAY_TYPE.COMPANY_HOLIDAY) {
         form.setValue(`${day}.workedFlag`, false);
         form.setValue(`${day}.hours`, 0);
         form.setValue(`${day}.jobs`, []);
@@ -335,13 +346,13 @@ export default function TimesheetPage() {
     defaultValues: {
       employeeName: user ? `${user.firstName || ''} ${user.lastName || ''}`.trim() : '',
       weekEnding: '',
-      monday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined, dayType: 'weekday', workedFlag: true },
-      tuesday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined, dayType: 'weekday', workedFlag: true },
-      wednesday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined, dayType: 'weekday', workedFlag: true },
-      thursday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined, dayType: 'weekday', workedFlag: true },
-      friday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined, dayType: 'weekday', workedFlag: true },
-      saturday: { leaveType: 'none', jobs: [], totalKilometers: undefined, dayType: 'saturday', workedFlag: false, hours: 0 },
-      sunday: { leaveType: 'none', jobs: [], totalKilometers: undefined, dayType: 'sunday', workedFlag: false, hours: 0 },
+      monday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined, dayType: DAY_TYPE.WORKDAY, workedFlag: true, isAutoClassified: true },
+      tuesday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined, dayType: DAY_TYPE.WORKDAY, workedFlag: true, isAutoClassified: true },
+      wednesday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined, dayType: DAY_TYPE.WORKDAY, workedFlag: true, isAutoClassified: true },
+      thursday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined, dayType: DAY_TYPE.WORKDAY, workedFlag: true, isAutoClassified: true },
+      friday: { leaveType: 'none', jobs: [{ jobNo: '', location: '', kilometers: undefined }], totalKilometers: undefined, dayType: DAY_TYPE.WORKDAY, workedFlag: true, isAutoClassified: true },
+      saturday: { leaveType: 'none', jobs: [], totalKilometers: undefined, dayType: DAY_TYPE.WEEKEND, workedFlag: false, hours: 0, isAutoClassified: true },
+      sunday: { leaveType: 'none', jobs: [], totalKilometers: undefined, dayType: DAY_TYPE.WEEKEND, workedFlag: false, hours: 0, isAutoClassified: true },
       totalHours: undefined,
       overtimeR1: undefined,
       overtimeR2: undefined,
@@ -1126,6 +1137,13 @@ function DailyStep({
 
   const handleDayTypeChange = (newType: string) => {
     form.setValue(`${day}.dayType`, newType);
+    form.setValue(`${day}.isAutoClassified`, false);
+    if (!(HOLIDAY_DAY_TYPES as readonly string[]).includes(newType)) {
+      form.setValue(`${day}.holidayId`, undefined);
+      form.setValue(`${day}.holidayName`, undefined);
+      form.setValue(`${day}.holidayType`, undefined);
+      form.setValue(`${day}.publicHolidayName`, undefined);
+    }
     const isNewLeave = (LEAVE_DAY_TYPES as readonly string[]).includes(newType);
     const isNewWorked = (WORKED_DAY_TYPES as readonly string[]).includes(newType);
     if (isNewLeave) {
@@ -1217,8 +1235,13 @@ function DailyStep({
               {isLeaveDay && (
                 <Badge variant="outline" data-testid={`badge-daytype-${day}`}>{DAY_TYPE_LABELS[currentDayType]}</Badge>
               )}
-              {currentDayType === DAY_TYPE.PUBLIC_HOLIDAY && dayEntry?.publicHolidayName && (
-                <Badge variant="outline" data-testid={`badge-holiday-${day}`}>{dayEntry.publicHolidayName}</Badge>
+              {(currentDayType === DAY_TYPE.PUBLIC_HOLIDAY || currentDayType === DAY_TYPE.COMPANY_HOLIDAY) && dayEntry?.holidayName && (
+                <Badge variant={currentDayType === DAY_TYPE.PUBLIC_HOLIDAY ? "default" : "secondary"} data-testid={`badge-holiday-${day}`}>
+                  {dayEntry.holidayName}
+                </Badge>
+              )}
+              {(currentDayType === DAY_TYPE.PUBLIC_HOLIDAY || currentDayType === DAY_TYPE.COMPANY_HOLIDAY) && !dayEntry?.holidayName && dayEntry?.publicHolidayName && (
+                <Badge variant="default" data-testid={`badge-holiday-${day}`}>{dayEntry.publicHolidayName}</Badge>
               )}
               {isWeekend && !isLeaveDay && currentDayType === DAY_TYPE.WEEKEND && (
                 <Badge variant="outline" data-testid={`badge-weekend-${day}`}>Weekend</Badge>
@@ -1226,7 +1249,9 @@ function DailyStep({
               {dateLabel && <span className="text-sm font-normal text-muted-foreground">{dateLabel}</span>}
             </CardTitle>
             <CardDescription>
-              {isLeaveDay
+              {(currentDayType === DAY_TYPE.PUBLIC_HOLIDAY || currentDayType === DAY_TYPE.COMPANY_HOLIDAY) && !workedFlag
+                ? `${dayEntry?.holidayName || 'Holiday'} - ${dayEntry?.isPaid !== false ? 'paid' : 'unpaid'}. Toggle below if you worked.`
+                : isLeaveDay
                 ? `${DAY_TYPE_LABELS[currentDayType]} - hours recorded for pay`
                 : isWeekend && !workedFlag
                 ? 'Weekend day - no work recorded. Toggle below if you worked.'
@@ -1245,14 +1270,20 @@ function DailyStep({
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
-        {isWeekend && (
-          <div className="flex items-center justify-between gap-3 p-3 rounded-md bg-muted/50 border" data-testid={`weekend-toggle-container-${day}`}>
+        {(isWeekend || currentDayType === DAY_TYPE.PUBLIC_HOLIDAY || currentDayType === DAY_TYPE.COMPANY_HOLIDAY) && (
+          <div className="flex items-center justify-between gap-3 p-3 rounded-md bg-muted/50 border" data-testid={`worked-toggle-container-${day}`}>
             <div>
               <label htmlFor={`worked-toggle-${day}`} className="text-sm font-medium cursor-pointer">
                 Worked this day?
               </label>
               <p className="text-xs text-muted-foreground">
-                {workedFlag ? 'Weekend work recorded - fill in your hours below' : 'Toggle on if you worked this weekend day'}
+                {workedFlag
+                  ? (currentDayType === DAY_TYPE.PUBLIC_HOLIDAY || currentDayType === DAY_TYPE.COMPANY_HOLIDAY)
+                    ? `Worked on ${dayEntry?.holidayName || 'holiday'} - fill in hours and notes below`
+                    : 'Weekend work recorded - fill in your hours below'
+                  : (currentDayType === DAY_TYPE.PUBLIC_HOLIDAY || currentDayType === DAY_TYPE.COMPANY_HOLIDAY)
+                    ? `Toggle on if you worked on ${dayEntry?.holidayName || 'this holiday'}`
+                    : 'Toggle on if you worked this weekend day'}
               </p>
             </div>
             <Switch
@@ -1264,10 +1295,14 @@ function DailyStep({
           </div>
         )}
 
-        {isWeekend && !workedFlag ? (
-          <div className="text-center py-6 text-muted-foreground" data-testid={`weekend-rest-message-${day}`}>
+        {(isWeekend || currentDayType === DAY_TYPE.PUBLIC_HOLIDAY || currentDayType === DAY_TYPE.COMPANY_HOLIDAY) && !workedFlag ? (
+          <div className="text-center py-6 text-muted-foreground" data-testid={`rest-message-${day}`}>
             <Calendar className="w-8 h-8 mx-auto mb-2 opacity-40" />
-            <p className="text-sm">No work recorded for this day</p>
+            <p className="text-sm">
+              {(currentDayType === DAY_TYPE.PUBLIC_HOLIDAY || currentDayType === DAY_TYPE.COMPANY_HOLIDAY)
+                ? `${dayEntry?.holidayName || 'Holiday'} - no work recorded`
+                : 'No work recorded for this day'}
+            </p>
             <p className="text-xs mt-1">Hours: 0</p>
           </div>
         ) : (

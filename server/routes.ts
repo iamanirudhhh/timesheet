@@ -17,6 +17,8 @@ import {
   DAY_TYPE,
   LEAVE_DAY_TYPES,
   WORKED_DAY_TYPES,
+  HOLIDAY_DAY_TYPES,
+  HOLIDAY_TYPE,
 } from "@shared/schema";
 import { registerObjectStorageRoutes } from "./replit_integrations/object_storage";
 import { reminderScheduler } from "./reminderScheduler";
@@ -155,6 +157,109 @@ const normalizeDailyEntry = (entry: any, dayName?: string): any => {
 };
 
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
+
+const DAY_OFFSETS: Record<string, number> = {
+  monday: 6, tuesday: 5, wednesday: 4, thursday: 3, friday: 2, saturday: 1, sunday: 0,
+};
+
+async function applyHolidayToTimesheets(holidayDate: string, holidayId: string, holidayName: string, holidayType: string, isActive: boolean) {
+  const allTimesheets = await storage.getAllTimesheets();
+  let updatedCount = 0;
+  
+  for (const ts of allTimesheets) {
+    if (['submitted', 'approved', 'locked'].includes(ts.status)) continue;
+    
+    const we = new Date(ts.weekEnding + 'T00:00:00');
+    for (const day of DAYS) {
+      const offset = DAY_OFFSETS[day];
+      const dayDate = new Date(we);
+      dayDate.setDate(we.getDate() - offset);
+      const dateStr = dayDate.toISOString().split('T')[0];
+      
+      if (dateStr !== holidayDate) continue;
+      
+      const entry = (ts as any)[day] || {};
+      
+      if (isActive) {
+        if (entry.isAutoClassified === false) continue;
+        
+        const hasWorkData = entry.hours > 0 && entry.jobs?.length > 0 && entry.jobs.some((j: any) => j.location?.trim());
+        
+        const dayType = holidayType === HOLIDAY_TYPE.COMPANY_HOLIDAY ? DAY_TYPE.COMPANY_HOLIDAY : DAY_TYPE.PUBLIC_HOLIDAY;
+        
+        const updatedEntry = {
+          ...entry,
+          dayType,
+          holidayId,
+          holidayName,
+          holidayType,
+          isAutoClassified: true,
+          isPublicHoliday: true,
+          publicHolidayName: holidayName,
+        };
+        
+        if (!hasWorkData) {
+          updatedEntry.workedFlag = false;
+          updatedEntry.start = '';
+          updatedEntry.finish = '';
+          updatedEntry.lunchBreak = undefined;
+          updatedEntry.hours = 0;
+          updatedEntry.jobs = [];
+        } else {
+          updatedEntry.workedFlag = true;
+          if (!updatedEntry.flags) updatedEntry.flags = [];
+          if (!updatedEntry.flags.some((f: any) => f.type === 'worked_holiday')) {
+            updatedEntry.flags.push({
+              type: 'worked_holiday',
+              message: `Worked on ${holidayName}`,
+              severity: 'warning',
+            });
+          }
+          if (!updatedEntry.comments?.trim()) {
+            updatedEntry.flags.push({
+              type: 'missing_holiday_notes',
+              message: 'Notes required for worked holiday',
+              severity: 'error',
+            });
+          }
+        }
+        
+        await storage.updateTimesheet(ts.id, { [day]: updatedEntry } as any);
+        updatedCount++;
+      } else {
+        if (entry.holidayId === holidayId && entry.isAutoClassified !== false) {
+          const dayOfWeek = dayDate.getDay();
+          const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+          const revertedEntry = {
+            ...entry,
+            dayType: isWeekend ? DAY_TYPE.WEEKEND : DAY_TYPE.WORKDAY,
+            holidayId: undefined,
+            holidayName: undefined,
+            holidayType: undefined,
+            isPublicHoliday: false,
+            publicHolidayName: undefined,
+            isAutoClassified: true,
+            workedFlag: !isWeekend,
+          };
+          if (!isWeekend) {
+            if (!revertedEntry.start) {
+              revertedEntry.hours = 0;
+            }
+          } else {
+            revertedEntry.hours = 0;
+            revertedEntry.jobs = [];
+          }
+          if (revertedEntry.flags) {
+            revertedEntry.flags = revertedEntry.flags.filter((f: any) => f.type !== 'worked_holiday' && f.type !== 'missing_holiday_notes');
+          }
+          await storage.updateTimesheet(ts.id, { [day]: revertedEntry } as any);
+          updatedCount++;
+        }
+      }
+    }
+  }
+  return updatedCount;
+}
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // Auth middleware
@@ -299,6 +404,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
           continue;
         }
         
+        // Holiday with workedFlag=false: skip location check
+        const isHolidayType = dayType && (HOLIDAY_DAY_TYPES as readonly string[]).includes(dayType);
+        if (isHolidayType && wFlag === false) {
+          continue;
+        }
+
         // Weekend with workedFlag=false: skip location check, force 0 hours
         if ((isWeekend || dayType === DAY_TYPE.WEEKEND) && wFlag === false) {
           const attemptedHours = parseFloat(String(entry.hours || 0));
@@ -4443,12 +4554,245 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ==========================================
   // Public Holidays CRUD
   // ==========================================
+  // ==========================================
+  // Holiday Calendar API (unified public + company holidays)
+  // ==========================================
+
+  app.get('/api/holidays', isAuthenticated, async (req: any, res) => {
+    try {
+      const year = req.query.year ? parseInt(req.query.year as string) : undefined;
+      const type = req.query.type as string | undefined;
+      const inactiveOnly = req.query.inactiveOnly === 'true';
+      const activeOnly = inactiveOnly ? false : (req.query.activeOnly !== 'false');
+      const result = await storage.getHolidays({ activeOnly, inactiveOnly, year, type });
+      res.json(result);
+    } catch (error) {
+      console.error("Error fetching holidays:", error);
+      res.status(500).json({ message: "Failed to fetch holidays" });
+    }
+  });
+
+  app.get('/api/admin/holidays', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const year = req.query.year ? parseInt(req.query.year as string) : undefined;
+      const type = req.query.type as string | undefined;
+      const inactiveOnly = req.query.inactiveOnly === 'true';
+      const activeOnly = inactiveOnly ? false : (req.query.activeOnly === 'true');
+      const result = await storage.getHolidays({ activeOnly, inactiveOnly, year, type });
+      res.json(result);
+    } catch (error) {
+      console.error("Error fetching admin holidays:", error);
+      res.status(500).json({ message: "Failed to fetch holidays" });
+    }
+  });
+
+  app.get('/api/holidays/for-week', isAuthenticated, async (req: any, res) => {
+    try {
+      const weekEnding = req.query.weekEnding as string;
+      if (!weekEnding) {
+        return res.status(400).json({ message: "weekEnding query parameter required" });
+      }
+      const endDate = new Date(weekEnding + 'T00:00:00');
+      const startDate = new Date(endDate);
+      startDate.setDate(startDate.getDate() - 6);
+      const startStr = startDate.toISOString().split('T')[0];
+      const endStr = endDate.toISOString().split('T')[0];
+      const result = await storage.getHolidaysForDateRange(startStr, endStr);
+      res.json(result);
+    } catch (error) {
+      console.error("Error fetching holidays for week:", error);
+      res.status(500).json({ message: "Failed to fetch holidays" });
+    }
+  });
+
+  app.get('/api/holidays/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const holiday = await storage.getHolidayById(req.params.id);
+      if (!holiday) {
+        return res.status(404).json({ message: "Holiday not found" });
+      }
+      res.json(holiday);
+    } catch (error) {
+      console.error("Error fetching holiday:", error);
+      res.status(500).json({ message: "Failed to fetch holiday" });
+    }
+  });
+
+  app.post('/api/admin/holidays', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const userId = req.user?.claims?.sub;
+      const { date, name, type, isPaidDefault, defaultHours, notes } = req.body;
+      if (!date || !name) {
+        return res.status(400).json({ message: "Date and name are required" });
+      }
+      if (type && !['PUBLIC_HOLIDAY', 'COMPANY_HOLIDAY'].includes(type)) {
+        return res.status(400).json({ message: "Type must be PUBLIC_HOLIDAY or COMPANY_HOLIDAY" });
+      }
+      const existing = await storage.getHolidayForDate(date);
+      if (existing) {
+        return res.status(409).json({ message: `A holiday already exists on ${date}: "${existing.name}"` });
+      }
+      const holiday = await storage.createHoliday({
+        date,
+        name: name.trim(),
+        type: type || 'PUBLIC_HOLIDAY',
+        isPaidDefault: isPaidDefault !== false,
+        defaultHours: defaultHours != null ? parseFloat(defaultHours) : null,
+        notes: notes?.trim() || null,
+        isActive: true,
+        createdByUserId: userId,
+      });
+
+      await storage.createAuditLog({
+        userId,
+        action: 'holiday_created',
+        details: { holidayId: holiday.id, date, name: holiday.name, type: holiday.type },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      const refillCount = await applyHolidayToTimesheets(date, holiday.id, holiday.name, holiday.type, true);
+
+      res.json({ ...holiday, refillCount });
+    } catch (error) {
+      console.error("Error creating holiday:", error);
+      res.status(500).json({ message: "Failed to create holiday" });
+    }
+  });
+
+  app.patch('/api/admin/holidays/:id', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const userId = req.user?.claims?.sub;
+      const { id } = req.params;
+      const existing = await storage.getHolidayById(id);
+      if (!existing) {
+        return res.status(404).json({ message: "Holiday not found" });
+      }
+      const updateData: any = {};
+      if (req.body.date !== undefined) updateData.date = req.body.date;
+      if (req.body.name !== undefined) updateData.name = req.body.name.trim();
+      if (req.body.type !== undefined) {
+        if (!['PUBLIC_HOLIDAY', 'COMPANY_HOLIDAY'].includes(req.body.type)) {
+          return res.status(400).json({ message: "Type must be PUBLIC_HOLIDAY or COMPANY_HOLIDAY" });
+        }
+        updateData.type = req.body.type;
+      }
+      if (req.body.isPaidDefault !== undefined) updateData.isPaidDefault = req.body.isPaidDefault;
+      if (req.body.defaultHours !== undefined) updateData.defaultHours = req.body.defaultHours != null ? parseFloat(req.body.defaultHours) : null;
+      if (req.body.notes !== undefined) updateData.notes = req.body.notes?.trim() || null;
+      if (req.body.isActive !== undefined) updateData.isActive = req.body.isActive;
+
+      const holiday = await storage.updateHoliday(id, updateData);
+
+      await storage.createAuditLog({
+        userId,
+        action: 'holiday_updated',
+        details: { holidayId: id, changes: updateData, previousName: existing.name },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      if (holiday.isActive) {
+        const refillCount = await applyHolidayToTimesheets(holiday.date, holiday.id, holiday.name, holiday.type, true);
+        res.json({ ...holiday, refillCount });
+      } else {
+        const refillCount = await applyHolidayToTimesheets(existing.date, id, existing.name, existing.type, false);
+        res.json({ ...holiday, refillCount });
+      }
+    } catch (error) {
+      console.error("Error updating holiday:", error);
+      res.status(500).json({ message: "Failed to update holiday" });
+    }
+  });
+
+  app.post('/api/admin/holidays/:id/deactivate', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const userId = req.user?.claims?.sub;
+      const { id } = req.params;
+      const existing = await storage.getHolidayById(id);
+      if (!existing) {
+        return res.status(404).json({ message: "Holiday not found" });
+      }
+      const holiday = await storage.deactivateHoliday(id);
+
+      await storage.createAuditLog({
+        userId,
+        action: 'holiday_deactivated',
+        details: { holidayId: id, name: existing.name, date: existing.date },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      const refillCount = await applyHolidayToTimesheets(existing.date, id, existing.name, existing.type, false);
+      res.json({ ...holiday, refillCount });
+    } catch (error) {
+      console.error("Error deactivating holiday:", error);
+      res.status(500).json({ message: "Failed to deactivate holiday" });
+    }
+  });
+
+  app.delete('/api/admin/holidays/:id', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const userId = req.user?.claims?.sub;
+      const { id } = req.params;
+      const existing = await storage.getHolidayById(id);
+      if (!existing) {
+        return res.status(404).json({ message: "Holiday not found" });
+      }
+      const refillCount = await applyHolidayToTimesheets(existing.date, id, existing.name, existing.type, false);
+      await storage.deleteHoliday(id);
+
+      await storage.createAuditLog({
+        userId,
+        action: 'holiday_deleted',
+        details: { holidayId: id, name: existing.name, date: existing.date },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json({ message: "Holiday deleted", refillCount });
+    } catch (error) {
+      console.error("Error deleting holiday:", error);
+      res.status(500).json({ message: "Failed to delete holiday" });
+    }
+  });
+
+  app.post('/api/admin/holidays/bulk-refill', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const userId = req.user?.claims?.sub;
+      const holidays = await storage.getHolidays({ activeOnly: true });
+      let totalRefilled = 0;
+      const results: { holidayId: string; name: string; date: string; refillCount: number }[] = [];
+      
+      for (const holiday of holidays) {
+        const refillCount = await applyHolidayToTimesheets(holiday.date, holiday.id, holiday.name, holiday.type, true);
+        totalRefilled += refillCount;
+        if (refillCount > 0) {
+          results.push({ holidayId: holiday.id, name: holiday.name, date: holiday.date, refillCount });
+        }
+      }
+
+      await storage.createAuditLog({
+        userId,
+        action: 'holidays_bulk_refill',
+        details: { totalRefilled, holidayCount: holidays.length, results },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'],
+      });
+
+      res.json({ totalRefilled, holidayCount: holidays.length, results });
+    } catch (error) {
+      console.error("Error bulk refilling holidays:", error);
+      res.status(500).json({ message: "Failed to bulk refill holidays" });
+    }
+  });
+
+  // Legacy public-holidays routes (redirect to new holidays API)
   app.get('/api/public-holidays', isAuthenticated, async (req: any, res) => {
     try {
       const year = req.query.year ? parseInt(req.query.year) : undefined;
-      const enabledOnly = req.query.enabledOnly === 'true';
-      const holidays = await storage.getPublicHolidays({ enabledOnly, year });
-      res.json(holidays);
+      const result = await storage.getHolidays({ activeOnly: true, year });
+      res.json(result);
     } catch (error) {
       console.error("Error fetching public holidays:", error);
       res.status(500).json({ message: "Failed to fetch public holidays" });
@@ -4466,8 +4810,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       startDate.setDate(startDate.getDate() - 6);
       const startStr = startDate.toISOString().split('T')[0];
       const endStr = endDate.toISOString().split('T')[0];
-      const holidays = await storage.getPublicHolidaysForDateRange(startStr, endStr);
-      res.json(holidays);
+      const result = await storage.getHolidaysForDateRange(startStr, endStr);
+      res.json(result);
     } catch (error) {
       console.error("Error fetching public holidays for week:", error);
       res.status(500).json({ message: "Failed to fetch public holidays" });
@@ -4477,16 +4821,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post('/api/admin/public-holidays', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
     try {
       const userId = req.user?.claims?.sub;
-      const { date, name, region, isEnabled } = req.body;
+      const { date, name, region } = req.body;
       if (!date || !name) {
         return res.status(400).json({ message: "Date and name are required" });
       }
-      const holiday = await storage.createPublicHoliday({
+      const holiday = await storage.createHoliday({
         date,
-        name,
-        region: region || null,
-        isEnabled: isEnabled !== false,
-        createdBy: userId,
+        name: name.trim(),
+        type: 'PUBLIC_HOLIDAY',
+        isPaidDefault: true,
+        isActive: true,
+        createdByUserId: userId,
       });
       res.json(holiday);
     } catch (error) {
@@ -4498,11 +4843,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch('/api/admin/public-holidays/:id', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
     try {
       const { id } = req.params;
-      const existing = await storage.getPublicHolidayById(id);
+      const existing = await storage.getHolidayById(id);
       if (!existing) {
         return res.status(404).json({ message: "Public holiday not found" });
       }
-      const holiday = await storage.updatePublicHoliday(id, req.body);
+      const updateData: any = {};
+      if (req.body.date !== undefined) updateData.date = req.body.date;
+      if (req.body.name !== undefined) updateData.name = req.body.name;
+      if (req.body.isEnabled !== undefined) updateData.isActive = req.body.isEnabled;
+      const holiday = await storage.updateHoliday(id, updateData);
       res.json(holiday);
     } catch (error) {
       console.error("Error updating public holiday:", error);
@@ -4513,7 +4862,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.delete('/api/admin/public-holidays/:id', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
     try {
       const { id } = req.params;
-      await storage.deletePublicHoliday(id);
+      await storage.deleteHoliday(id);
       res.json({ message: "Public holiday deleted" });
     } catch (error) {
       console.error("Error deleting public holiday:", error);
