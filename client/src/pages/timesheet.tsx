@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { Settings, LogOut, Save, Send, Calendar, Plus, Trash2, MapPin, Shield, Crown, History, AlertTriangle, Bell, X, ExternalLink, ChevronLeft, ChevronRight, Check, HardHat, Clock, CheckCircle2 } from "lucide-react";
+import { Settings, LogOut, Save, Send, Calendar, Plus, Trash2, MapPin, Shield, Crown, History, AlertTriangle, AlertCircle, Bell, X, ExternalLink, ChevronLeft, ChevronRight, Check, HardHat, Clock, CheckCircle2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Link } from "wouter";
@@ -169,10 +169,14 @@ function calculateHours(start: string, finish: string, lunchBreak?: number): num
   const [startHour, startMin] = start.split(':').map(Number);
   const [finishHour, finishMin] = finish.split(':').map(Number);
   const startMinutes = startHour * 60 + startMin;
-  const finishMinutes = finishHour * 60 + finishMin;
+  let finishMinutes = finishHour * 60 + finishMin;
+  if (finishMinutes <= startMinutes) {
+    finishMinutes += 24 * 60;
+  }
   const diff = finishMinutes - startMinutes;
+  const breakMinutes = Math.min(lunchBreak || 0, diff);
   const hoursWorked = diff / 60;
-  const lunchHours = (lunchBreak || 0) / 60;
+  const lunchHours = breakMinutes / 60;
   const netHours = hoursWorked - lunchHours;
   return Math.round(Math.max(0, netHours) * 100) / 100;
 }
@@ -1004,7 +1008,7 @@ export default function TimesheetPage() {
                 otPolicy={payProfileData?.policy || null}
                 shiftSettings={shiftSettings || null}
                 getStandardHours={getStandardHours}
-                isApprentice={user?.role === USER_ROLES.EMPLOYEE}
+                isApprentice={user?.role === USER_ROLES.USER}
               />
             )}
 

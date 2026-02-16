@@ -117,12 +117,12 @@ const normalizeDailyEntry = (entry: any, dayName?: string): any => {
     dayType = isWeekend ? DAY_TYPE.WEEKEND : DAY_TYPE.WORKDAY;
   }
   
-  // Handle weekend workedFlag logic
+  const isHolidayType = dayType === DAY_TYPE.PUBLIC_HOLIDAY || dayType === DAY_TYPE.COMPANY_HOLIDAY;
   const isWeekendType = dayType === DAY_TYPE.WEEKEND || isWeekend;
-  const workedFlag = entry.workedFlag !== undefined ? entry.workedFlag : (isWeekendType ? false : true);
+  const isNonWorkDefault = isWeekendType || isHolidayType;
+  const workedFlag = entry.workedFlag !== undefined ? entry.workedFlag : (isNonWorkDefault ? false : true);
   
-  // If weekend and not worked, force hours to 0 and clear jobs
-  if (isWeekendType && workedFlag === false) {
+  if (isNonWorkDefault && workedFlag === false) {
     return {
       ...entry,
       dayType,
@@ -147,10 +147,29 @@ const normalizeDailyEntry = (entry: any, dayName?: string): any => {
   // Recalculate totalKilometers from jobs
   const totalKilometers = jobs.reduce((sum: number, job: any) => sum + (job.kilometers || 0), 0);
   
+  // Server-side hours recalculation from start/finish/break for consistency
+  let hours = entry.hours;
+  if (entry.start && entry.finish && String(entry.start).includes(':') && String(entry.finish).includes(':')) {
+    const startParts = String(entry.start).split(':').map(Number);
+    const finishParts = String(entry.finish).split(':').map(Number);
+    const sH = startParts[0], sM = startParts[1] || 0;
+    const fH = finishParts[0], fM = finishParts[1] || 0;
+    if (!isNaN(sH) && !isNaN(sM) && !isNaN(fH) && !isNaN(fM)) {
+      let startMins = sH * 60 + sM;
+      let finishMins = fH * 60 + fM;
+      if (finishMins <= startMins) finishMins += 24 * 60;
+      const diff = finishMins - startMins;
+      const breakMins = Math.min(parseFloat(String(entry.lunchBreak || 0)) || 0, diff);
+      const netHours = (diff - breakMins) / 60;
+      hours = Math.round(Math.max(0, netHours) * 100) / 100;
+    }
+  }
+
   return {
     ...entry,
     dayType,
     workedFlag,
+    hours,
     jobs,
     totalKilometers: totalKilometers > 0 ? totalKilometers : undefined,
   };
@@ -427,6 +446,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
         }
         
+        if (entry.start && entry.finish && entry.lunchBreak !== undefined) {
+          const [sH, sM] = String(entry.start).split(':').map(Number);
+          const [fH, fM] = String(entry.finish).split(':').map(Number);
+          let startMins = sH * 60 + sM;
+          let finishMins = fH * 60 + fM;
+          if (finishMins <= startMins) finishMins += 24 * 60;
+          const shiftDuration = finishMins - startMins;
+          const breakMins = parseFloat(String(entry.lunchBreak || 0));
+          if (breakMins > shiftDuration) {
+            return res.status(400).json({ error: `${day}: Break (${breakMins} min) cannot exceed shift length (${shiftDuration} min).` });
+          }
+        }
+
         const hasHours = parseFloat(String(entry.hours || 0)) > 0;
         const hasStart = entry.start && String(entry.start).trim().length > 0;
         const isLeaveOnly = entry.leaveType && entry.leaveType !== 'none' && !hasHours && !hasStart;
@@ -474,6 +506,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
       
+      // Server-side totalHours recalculation from normalized daily entries
+      let serverTotalHours = 0;
+      for (const day of DAYS) {
+        const entry = normalizedDays[day];
+        if (entry?.hours) {
+          serverTotalHours += parseFloat(String(entry.hours));
+        }
+      }
+      serverTotalHours = Math.round(serverTotalHours * 100) / 100;
+
       // Clean and prepare data - properly coerce numbers
       const cleanedData = {
         ...req.body,
@@ -486,7 +528,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         employeeDeclaration: req.body.employeeDeclaration === true,
         signedByUserId: userId,
         signedAt: new Date(),
-        totalHours: toNumberOrNull(req.body.totalHours),
+        totalHours: serverTotalHours,
         overtimeR1: toNumberOrNull(req.body.overtimeR1),
         overtimeR2: toNumberOrNull(req.body.overtimeR2),
         sickLeave: toNumberOrNull(req.body.sickLeave),
@@ -1481,6 +1523,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Timesheet not found" });
       }
 
+      // Concurrency check: detect stale data
+      if (req.body.expectedUpdatedAt && timesheet.updatedAt) {
+        const expected = new Date(req.body.expectedUpdatedAt).getTime();
+        const actual = new Date(timesheet.updatedAt).getTime();
+        if (actual > expected) {
+          return res.status(409).json({ message: "This timesheet has been modified since you opened it. Please refresh and try again." });
+        }
+      }
+
       // Check if foreman approval is required
       const employee = await storage.getUser(timesheet.userId);
       const requiresForemanApproval = !!employee?.foremanUserId;
@@ -1536,8 +1587,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Timesheet not found" });
       }
 
-      if (timesheet.status !== TIMESHEET_STATUS.SUBMITTED) {
-        return res.status(400).json({ message: "Timesheet must be in submitted status to reject" });
+      const rejectableStatuses = [TIMESHEET_STATUS.SUBMITTED, TIMESHEET_STATUS.FOREMAN_APPROVED];
+      if (!rejectableStatuses.includes(timesheet.status as any)) {
+        return res.status(400).json({ message: "Timesheet must be in submitted or foreman-approved status to reject" });
       }
 
       const updatedTimesheet = await storage.updateTimesheet(timesheetId, {
@@ -1811,6 +1863,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (timesheet.status !== TIMESHEET_STATUS.SUBMITTED) {
         return res.status(400).json({ message: "Timesheet must be in submitted status" });
+      }
+
+      // Concurrency check: detect stale data
+      if (req.body.expectedUpdatedAt && timesheet.updatedAt) {
+        const expected = new Date(req.body.expectedUpdatedAt).getTime();
+        const actual = new Date(timesheet.updatedAt).getTime();
+        if (actual > expected) {
+          return res.status(409).json({ message: "This timesheet has been modified since you opened it. Please refresh and try again." });
+        }
       }
 
       // Verify this foreman is assigned to this employee

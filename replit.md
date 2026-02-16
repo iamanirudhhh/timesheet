@@ -22,6 +22,15 @@ Preferred communication style: Simple, everyday language.
 - **OT Calculate Endpoint**: Accepts optional `baseRate` parameter for testing scenarios.
 - **Golden Scenarios Verified**: G1(8h)=8 ordinary, G2(9h)=8/1 OT1, G3(10h)=8/2/0, G4(12h)=8/2/2 — all correct.
 
+### Commissioning Test Fixes (Feb 2026)
+- **D-001 Cross-midnight shifts**: `calculateHours` (client) and `normalizeDailyEntry` (server) now handle overnight shifts (e.g., 22:00–02:00) by adding 24h when finish <= start.
+- **D-002 Break validation**: Server-side validation rejects submissions where break minutes exceed shift duration.
+- **D-003 Admin rejection scope**: Admin can now reject both `submitted` and `foreman_approved` timesheets, not just `submitted`.
+- **D-004 Holiday normalization**: `normalizeDailyEntry` handles PUBLIC_HOLIDAY/COMPANY_HOLIDAY with workedFlag=false (zeroes hours, clears jobs).
+- **D-005 Concurrency protection**: Foreman/admin approve endpoints accept optional `expectedUpdatedAt` parameter; return 409 if timesheet was modified since last loaded.
+- **D-006 Server-side hours authority**: `normalizeDailyEntry` recalculates hours from start/finish/break server-side; `totalHours` is recalculated from normalized daily entries during submission.
+- **Export filtering**: CSV/PDF exports default to Approved-only status unless explicitly overridden.
+
 ### Holiday Calendar System
 - **Unified holidays table**: Supersedes old public_holidays with `PUBLIC_HOLIDAY` and `COMPANY_HOLIDAY` types, isPaidDefault, defaultHours, notes, isActive, audit fields.
 - **DAY_TYPE enum**: workday, weekend, public_holiday, company_holiday, sick_leave, annual_leave, rdo, lwop.
