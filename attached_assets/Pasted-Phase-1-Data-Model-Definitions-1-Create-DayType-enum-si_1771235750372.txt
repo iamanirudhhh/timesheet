@@ -1,0 +1,238 @@
+Phase 1 — Data Model & Definitions
+
+1. Create DayType enum (single source of truth)
+
+Task
+	•	Add:
+	•	WORKDAY
+	•	WEEKEND
+	•	PUBLIC_HOLIDAY
+	•	SICK_LEAVE
+	•	ANNUAL_LEAVE
+	•	RDO
+	•	LWOP
+
+Acceptance
+	•	No hardcoded strings; DayType used everywhere.
+
+2. TimesheetDay record schema
+
+Task
+Each day record must store:
+	•	date
+	•	dayType
+	•	leaveType (nullable)
+	•	jobId (nullable)
+	•	jobLocation (weekly-level required OR daily if your structure is daily)
+	•	startTime
+	•	endTime
+	•	breakMinutes
+	•	hoursWorked (computed)
+	•	notes
+	•	isApprenticeDay (derived from user role)
+	•	supervisorName (required for apprentices on worked days)
+	•	flags[] (mismatch, missing fields, etc.)
+	•	approvals fields (if you have them):
+	•	foremanApprovalStatus
+	•	adminApprovalStatus
+
+Acceptance
+	•	One day = one record; system can always reconstruct the week.
+
+⸻
+
+✅ Phase 2 — Standard Construction Default Rules (7:00–3:30)
+
+3. Add global “Standard Shift” settings (admin editable)
+
+Task
+Create settings table:
+	•	standardShiftStart = 07:00
+	•	standardShiftEnd = 15:30
+	•	defaultBreakMinutes = 30 (or your preferred default)
+	•	weekStartDay = Monday
+	•	workingDays = Mon–Fri
+
+Acceptance
+	•	Wizard uses these defaults when creating WORKDAY entries.
+
+4. Auto-fill default hours on WORKDAY
+
+Task
+When a day is classified as WORKDAY, pre-fill:
+	•	start: 07:00
+	•	end: 15:30
+	•	break: defaultBreakMinutes
+
+Acceptance
+	•	User can edit times, but defaults load automatically.
+
+⸻
+
+✅ Phase 3 — Holiday + Weekend Classification
+
+5. Weekend auto-detection
+
+Task
+	•	Saturday/Sunday default to WEEKEND
+
+Acceptance
+	•	Weekend days don’t require hours unless user marks “Worked”.
+
+6. Public holiday system (generic)
+
+Task
+	•	Create DB table PublicHoliday:
+	•	date
+	•	name
+	•	region (optional: NSW/ACT/etc. for future)
+	•	isEnabled
+	•	Admin screen to add/edit/remove holidays
+
+Acceptance
+	•	Wizard marks matching dates as PUBLIC_HOLIDAY.
+
+⸻
+
+✅ Phase 4 — Wizard UX (Dynamic Forms)
+
+7. Week creation must pre-classify all 7 days
+
+Task
+On new timesheet week creation:
+	•	Generate 7 records (Mon–Sun)
+	•	Classify:
+	•	if date matches holiday table → PUBLIC_HOLIDAY
+	•	else if Sat/Sun → WEEKEND
+	•	else → WORKDAY (default shift applied)
+
+Acceptance
+	•	User sees correct day types immediately.
+
+8. Day type switch rules
+
+Task
+Allow changes under rules:
+	•	WORKDAY → can switch to SICK/ANNUAL/RDO/LWOP
+	•	WEEKEND → can switch to WORKDAY (if worked)
+	•	PUBLIC_HOLIDAY → can switch to WORKDAY (if worked)
+	•	Leave days → can revert to WORKDAY
+
+Acceptance
+	•	Invalid combos prevented (leave + job hours).
+
+9. Dynamic input fields per day type
+
+Task
+Render per day:
+	•	WORKDAY (worked):
+	•	job selection required
+	•	start/end required (or total hours)
+	•	break required (or default)
+	•	apprentice requires supervisor name
+	•	WEEKEND:
+	•	default = “Not worked” (no job/hours)
+	•	if worked → same required fields as WORKDAY
+	•	PUBLIC_HOLIDAY:
+	•	default = “Not worked”
+	•	if worked → same required fields as WORKDAY + notes required (“Worked public holiday”)
+	•	SICK / ANNUAL / RDO / LWOP:
+	•	no job selection allowed
+	•	hours default option (see next item)
+	•	notes required (at least minimal)
+
+Acceptance
+	•	Form changes instantly when day type changes.
+
+⸻
+
+✅ Phase 5 — Leave Hours Handling (Standard Construction)
+
+10. Leave default hours behaviour
+
+Task
+For leave days, set default paid hours to:
+	•	standardLeaveHours = standard shift hours
+	•	If 07:00–15:30 and break 30 min → default paid hours = 8.0
+	•	Allow admin setting for how leave hours are stored:
+	•	AUTO_FILL_STANDARD_HOURS (recommended)
+	•	LEAVE_HOURS_MANUAL
+
+Acceptance
+	•	Leave days record consistent hours for payroll/export.
+
+⸻
+
+✅ Phase 6 — Server Validation (Non-Negotiable)
+
+11. Server-side validation per day type
+
+Rules
+	•	WORKDAY must have job + hours > 0 + start/end present
+	•	Leave day must have leaveType + no job + hours >= 0
+	•	WEEKEND/PH:
+	•	If not worked → no job + 0 hours
+	•	If worked → job + start/end + hours > 0
+	•	Break minutes cannot exceed shift duration
+
+Acceptance
+	•	Submissions fail on server if any rule is violated (even if UI is bypassed).
+
+12. Apprentice supervisor requirement + mismatch flags
+
+Task
+If apprentice day is worked:
+	•	supervisor name required
+	•	if supervisor exists in system → compare day hours
+	•	if mismatch over tolerance → flag admin
+
+Acceptance
+	•	Admin dashboard shows flags and affected days clearly.
+
+13. Week submission lock
+
+Task
+Do not allow “Submit” unless:
+	•	Job location completed (your earlier requirement)
+	•	All days valid
+	•	User signed + dated
+	•	No blocking errors
+
+Acceptance
+	•	No incomplete week can be submitted.
+
+⸻
+
+✅ Phase 7 — Totals & Reporting
+
+14. Weekly breakdown totals (by day type)
+
+Task
+Compute and store:
+	•	ordinary work hours (Mon–Fri worked)
+	•	weekend worked hours
+	•	public holiday worked hours
+	•	sick hours
+	•	annual leave hours
+	•	RDO hours
+	•	LWOP hours
+
+Acceptance
+	•	Breakdown visible to user + admin.
+
+⸻
+
+✅ Phase 8 — Test Plan (Must Pass)
+
+15. Required test scenarios
+	•	Mon–Fri default shift prefilled correctly (07:00–15:30)
+	•	User edits one day to 06:30–16:00 (valid)
+	•	Sick leave day blocks job selection
+	•	Annual leave auto-fills 8.0 hours (if enabled)
+	•	Weekend day defaults “not worked”, but can switch to worked with job/hours
+	•	Public holiday auto-classified; if worked, notes required
+	•	Apprentice must enter supervisor; mismatch flags admin
+	•	Server rejects leave + job attempt
+
+Acceptance
+	•	All tests pass UI + server validation.

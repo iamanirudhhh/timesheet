@@ -1,0 +1,232 @@
+✅ Phase 1 — Data Model
+
+1. Add Holiday table (single source of truth)
+
+Task
+Create DB table Holiday:
+	•	id
+	•	date (YYYY-MM-DD, unique per region/type if needed)
+	•	name (string, required)
+	•	type (enum):
+	•	PUBLIC_HOLIDAY
+	•	COMPANY_HOLIDAY
+	•	isPaidDefault (bool, default true for public holiday; configurable)
+	•	defaultHours (decimal, nullable; if null use standard shift paid hours)
+	•	notes (string, optional)
+	•	isActive (bool, default true)
+	•	audit fields:
+	•	createdByUserId
+	•	createdAt
+	•	updatedAt
+
+Acceptance
+	•	Holidays are stored centrally and can be queried by date range.
+
+2. Add DayType support for company holidays
+
+Task
+Extend DayType enum:
+	•	Add COMPANY_HOLIDAY
+
+Acceptance
+	•	Wizard logic treats COMPANY_HOLIDAY similar to PUBLIC_HOLIDAY but with admin-configured defaults.
+
+⸻
+
+✅ Phase 2 — Admin UI (Holiday Management)
+
+3. Build Admin “Holiday Calendar” page
+
+Features
+	•	Month view + list view
+	•	Add holiday button
+	•	Filters: type (public/company), active/inactive, year
+
+Acceptance
+	•	Admin can see all holidays, past and future.
+
+4. Add “Create Holiday” form
+
+Fields
+	•	Date (required)
+	•	Name (required)
+	•	Type dropdown (Public / Company)
+	•	Paid default toggle (optional)
+	•	Default hours (optional)
+	•	Notes (optional)
+
+Validation
+	•	Prevent duplicates on same date + type (or same date if you want only one holiday type per date)
+	•	Date must be valid
+
+Acceptance
+	•	Holiday saved and appears instantly in calendar.
+
+5. Edit / deactivate holiday
+
+Task
+	•	Allow admin to edit name/type/default hours/paid status
+	•	Allow deactivate instead of delete (safer for audit)
+
+Acceptance
+	•	Changes trigger auto-refill job (Phase 4).
+
+⸻
+
+✅ Phase 3 — Holiday Engine (Classification Logic)
+
+6. Build Holiday lookup service (server-side)
+
+Task
+Create function:
+	•	getHolidaysInRange(startDate, endDate) -> Holiday[]
+	•	getHolidayForDate(date) -> Holiday | null
+
+Acceptance
+	•	Used by timesheet week builder and refill routines.
+
+7. Update week creation logic to apply holidays
+
+Task
+When generating 7 daily records:
+	•	if holiday exists AND active:
+	•	set dayType:
+	•	PUBLIC_HOLIDAY if Holiday.type = PUBLIC_HOLIDAY
+	•	COMPANY_HOLIDAY if Holiday.type = COMPANY_HOLIDAY
+	•	set holidayId reference on TimesheetDay (recommended)
+	•	prefill default hours if your leave/hour rules require it
+	•	else weekend → WEEKEND
+	•	else → WORKDAY (07:00–15:30 defaults)
+
+Acceptance
+	•	New weeks always reflect latest holiday calendar.
+
+⸻
+
+✅ Phase 4 — Auto-Refill Existing Timesheets
+
+This is the key requirement: admin enters a holiday → existing timesheets update automatically.
+
+8. Add holidayId to TimesheetDay
+
+Task
+Add field:
+	•	holidayId (nullable FK to Holiday)
+	•	isAutoClassified (bool default true)
+
+Acceptance
+	•	System knows which days were set by automation vs manual override.
+
+9. “Holiday Refill” job: update affected days
+
+Task
+Create server routine:
+applyHolidayToTimesheets(holidayDate)
+
+Logic (important):
+	•	Find all TimesheetDay records matching holidayDate
+	•	For each day:
+	•	If day has NOT been submitted OR is editable:
+	•	If day is empty (no job/hours) OR isAutoClassified = true:
+	•	set dayType to holiday type
+	•	attach holidayId
+	•	clear job fields (jobId/start/end) if not worked
+	•	set default hours rules if required (e.g., 0 hours unless “worked”)
+	•	If day has user-entered work (job + hours):
+	•	keep work entries
+	•	set dayType to holiday type AND mark as “worked holiday”
+	•	require notes (flag if missing)
+
+Acceptance
+	•	Holiday entry updates open timesheets without destroying valid work records.
+
+10. Trigger refill when admin adds/edits holiday
+
+Task
+On holiday create/update:
+	•	Immediately run applyHolidayToTimesheets(date)
+OR
+	•	Queue a background job (if you have a job runner)
+
+Acceptance
+	•	Admin does not need to manually refresh weeks; it happens automatically.
+
+11. Bulk refill tool (safety + speed)
+
+Task
+Admin button:
+	•	“Refill Timesheets for Date Range”
+Inputs:
+	•	start date
+	•	end date
+	•	apply to:
+	•	all users
+	•	specific teams (optional)
+Rules:
+	•	only update unsubmitted or editable records
+	•	respect manual overrides if isAutoClassified = false
+
+Acceptance
+	•	Admin can correct a whole year’s holidays if needed.
+
+⸻
+
+✅ Phase 5 — Manual Overrides & Data Protection
+
+12. Add “Lock Day Type” toggle for users (optional but recommended)
+
+Task
+If a user deliberately changes day type:
+	•	set isAutoClassified = false
+
+Acceptance
+	•	Refill job won’t override user’s intentional changes.
+
+13. Submission protection
+
+Task
+If timesheet week is submitted:
+	•	holiday refill must not alter it
+	•	instead create an admin flag: “Holiday calendar changed after submission” (optional)
+
+Acceptance
+	•	Submitted records are stable for audit.
+
+⸻
+
+✅ Phase 6 — Wizard UX Updates
+
+14. Display holiday label on the day page
+
+Task
+If holidayId exists:
+	•	show badge: “Public Holiday: {name}” or “Company Holiday: {name}”
+	•	if day has work hours: show “Worked Holiday” badge
+
+Acceptance
+	•	User instantly understands why rules changed.
+
+15. Validation updates for worked holidays
+
+Task
+If dayType is PUBLIC_HOLIDAY or COMPANY_HOLIDAY and hours > 0:
+	•	require notes (e.g., “Worked public holiday”)
+	•	apply normal workday required fields (job/start/end/break)
+
+Acceptance
+	•	No worked holiday can be submitted without required info.
+
+⸻
+
+✅ Phase 7 — Testing (Must Pass)
+
+16. Test scenarios
+	•	Admin adds new public holiday next month → new weeks show PH automatically
+	•	Admin adds holiday for this week → existing unsubmitted timesheets update
+	•	A user already entered work hours on that date → system keeps hours and flags “Worked Holiday”
+	•	Submitted timesheet is not modified
+	•	Admin edits holiday name → label updates on timesheets
+	•	Admin deactivates holiday → days revert to default classification (only if auto-classified)
+
+Acceptance
+	•	All tests pass with no data loss.

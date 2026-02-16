@@ -19,6 +19,7 @@ import {
   adminFlags,
   overtimePolicies,
   employeePayProfiles,
+  publicHolidays,
   type User,
   type UpsertUser,
   type Timesheet,
@@ -59,6 +60,8 @@ import {
   type InsertOvertimePolicy,
   type EmployeePayProfile,
   type InsertEmployeePayProfile,
+  type PublicHoliday,
+  type InsertPublicHoliday,
   USER_ROLES,
   PERMISSION_KEYS,
 } from "@shared/schema";
@@ -1075,6 +1078,84 @@ export class DatabaseStorage implements IStorage {
 
   async deleteEmployeePayProfile(id: string): Promise<void> {
     await db.delete(employeePayProfiles).where(eq(employeePayProfiles.id, id));
+  }
+
+  async getPublicHolidays(options?: { enabledOnly?: boolean; year?: number }): Promise<PublicHoliday[]> {
+    const conditions = [];
+    if (options?.enabledOnly) {
+      conditions.push(eq(publicHolidays.isEnabled, true));
+    }
+    if (options?.year) {
+      conditions.push(sql`EXTRACT(YEAR FROM ${publicHolidays.date}::date) = ${options.year}`);
+    }
+    return await db
+      .select()
+      .from(publicHolidays)
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .orderBy(publicHolidays.date);
+  }
+
+  async getPublicHolidayById(id: string): Promise<PublicHoliday | undefined> {
+    const [holiday] = await db.select().from(publicHolidays).where(eq(publicHolidays.id, id));
+    return holiday;
+  }
+
+  async getPublicHolidaysForDateRange(startDate: string, endDate: string): Promise<PublicHoliday[]> {
+    return await db
+      .select()
+      .from(publicHolidays)
+      .where(and(
+        eq(publicHolidays.isEnabled, true),
+        sql`${publicHolidays.date} >= ${startDate}::date AND ${publicHolidays.date} <= ${endDate}::date`
+      ))
+      .orderBy(publicHolidays.date);
+  }
+
+  async createPublicHoliday(data: InsertPublicHoliday): Promise<PublicHoliday> {
+    const [holiday] = await db.insert(publicHolidays).values(data).returning();
+    return holiday;
+  }
+
+  async updatePublicHoliday(id: string, data: Partial<InsertPublicHoliday>): Promise<PublicHoliday> {
+    const [holiday] = await db
+      .update(publicHolidays)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(publicHolidays.id, id))
+      .returning();
+    return holiday;
+  }
+
+  async deletePublicHoliday(id: string): Promise<void> {
+    await db.delete(publicHolidays).where(eq(publicHolidays.id, id));
+  }
+
+  async getShiftSettings(): Promise<Record<string, string>> {
+    const rows = await db
+      .select()
+      .from(settings)
+      .where(sql`${settings.key} IN ('standard_shift_start', 'standard_shift_end', 'default_break_minutes', 'week_start_day', 'leave_hours_mode')`);
+    const result: Record<string, string> = {
+      standard_shift_start: '07:00',
+      standard_shift_end: '15:30',
+      default_break_minutes: '30',
+      week_start_day: 'monday',
+      leave_hours_mode: 'auto_fill_standard_hours',
+    };
+    for (const row of rows) {
+      result[row.key] = row.value;
+    }
+    return result;
+  }
+
+  async updateShiftSettings(settingsMap: Record<string, string>): Promise<void> {
+    for (const [key, value] of Object.entries(settingsMap)) {
+      const existing = await db.select().from(settings).where(eq(settings.key, key));
+      if (existing.length > 0) {
+        await db.update(settings).set({ value, updatedAt: new Date() }).where(eq(settings.key, key));
+      } else {
+        await db.insert(settings).values({ key, value });
+      }
+    }
   }
 }
 

@@ -39,7 +39,9 @@ import {
 } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Link } from "wouter";
-import type { Timesheet, User, Job } from "@shared/schema";
+import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
+import type { Timesheet, User, Job, PublicHoliday } from "@shared/schema";
 
 const USER_ROLE_LABELS: Record<number, string> = {
   0: "Employee",
@@ -480,26 +482,29 @@ export default function AdminDashboard() {
         </div>
 
         <Tabs defaultValue="pending" className="w-full">
-          <TabsList className="grid w-full grid-cols-5">
-            <TabsTrigger value="pending" data-testid="tab-pending">
+          <TabsList className="flex w-full overflow-x-auto">
+            <TabsTrigger value="pending" data-testid="tab-pending" className="flex-1 min-w-0">
               Pending ({pendingCount})
             </TabsTrigger>
-            <TabsTrigger value="all" data-testid="tab-all">
-              All Timesheets
+            <TabsTrigger value="all" data-testid="tab-all" className="flex-1 min-w-0">
+              All
             </TabsTrigger>
-            <TabsTrigger value="reports" data-testid="tab-reports">
+            <TabsTrigger value="reports" data-testid="tab-reports" className="flex-1 min-w-0">
               Reports
             </TabsTrigger>
-            <TabsTrigger value="users" data-testid="tab-users">
-              Users ({allUsers.length})
+            <TabsTrigger value="users" data-testid="tab-users" className="flex-1 min-w-0">
+              Users
             </TabsTrigger>
-            <TabsTrigger value="jobs" data-testid="tab-jobs">
-              Jobs ({allJobs.length})
+            <TabsTrigger value="jobs" data-testid="tab-jobs" className="flex-1 min-w-0">
+              Jobs
             </TabsTrigger>
-            <TabsTrigger value="flags" data-testid="tab-flags">
+            <TabsTrigger value="flags" data-testid="tab-flags" className="flex-1 min-w-0">
               Flags {adminFlags.filter((f: any) => f.status === 'open').length > 0 && (
                 <Badge variant="destructive" className="ml-1">{adminFlags.filter((f: any) => f.status === 'open').length}</Badge>
               )}
+            </TabsTrigger>
+            <TabsTrigger value="settings" data-testid="tab-settings" className="flex-1 min-w-0">
+              Settings
             </TabsTrigger>
           </TabsList>
 
@@ -1138,6 +1143,10 @@ export default function AdminDashboard() {
               </CardContent>
             </Card>
           </TabsContent>
+
+          <TabsContent value="settings" className="mt-4">
+            <SettingsTab />
+          </TabsContent>
         </Tabs>
       </main>
 
@@ -1220,6 +1229,330 @@ export default function AdminDashboard() {
               data-testid="button-confirm-reject"
             >
               Reject Timesheet
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function SettingsTab() {
+  const { toast } = useToast();
+  const [holidayDialogOpen, setHolidayDialogOpen] = useState(false);
+  const [editingHoliday, setEditingHoliday] = useState<PublicHoliday | null>(null);
+  const [hDate, setHDate] = useState("");
+  const [hName, setHName] = useState("");
+  const [hRegion, setHRegion] = useState("");
+
+  const { data: holidays = [], isLoading: holidaysLoading } = useQuery<PublicHoliday[]>({
+    queryKey: ["/api/public-holidays"],
+  });
+
+  const { data: shiftSettings, isLoading: settingsLoading } = useQuery<Record<string, string>>({
+    queryKey: ["/api/shift-settings"],
+  });
+
+  const [shiftStart, setShiftStart] = useState("07:00");
+  const [shiftEnd, setShiftEnd] = useState("15:30");
+  const [breakMins, setBreakMins] = useState("30");
+  const [leaveMode, setLeaveMode] = useState("auto_fill_standard_hours");
+
+  const [settingsInitialized, setSettingsInitialized] = useState(false);
+  if (shiftSettings && !settingsInitialized) {
+    setShiftStart(shiftSettings.standard_shift_start || "07:00");
+    setShiftEnd(shiftSettings.standard_shift_end || "15:30");
+    setBreakMins(shiftSettings.default_break_minutes || "30");
+    setLeaveMode(shiftSettings.leave_hours_mode || "auto_fill_standard_hours");
+    setSettingsInitialized(true);
+  }
+
+  const createHolidayMutation = useMutation({
+    mutationFn: async (data: { date: string; name: string; region?: string }) => {
+      return apiRequest("POST", "/api/admin/public-holidays", data);
+    },
+    onSuccess: () => {
+      toast({ title: "Holiday Added" });
+      queryClient.invalidateQueries({ queryKey: ["/api/public-holidays"] });
+      setHolidayDialogOpen(false);
+      resetHolidayForm();
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const updateHolidayMutation = useMutation({
+    mutationFn: async ({ id, ...data }: { id: string; date?: string; name?: string; region?: string; isEnabled?: boolean }) => {
+      return apiRequest("PATCH", `/api/admin/public-holidays/${id}`, data);
+    },
+    onSuccess: () => {
+      toast({ title: "Holiday Updated" });
+      queryClient.invalidateQueries({ queryKey: ["/api/public-holidays"] });
+      setHolidayDialogOpen(false);
+      setEditingHoliday(null);
+      resetHolidayForm();
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const deleteHolidayMutation = useMutation({
+    mutationFn: async (id: string) => {
+      return apiRequest("DELETE", `/api/admin/public-holidays/${id}`);
+    },
+    onSuccess: () => {
+      toast({ title: "Holiday Deleted" });
+      queryClient.invalidateQueries({ queryKey: ["/api/public-holidays"] });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const saveShiftSettingsMutation = useMutation({
+    mutationFn: async (data: Record<string, string>) => {
+      return apiRequest("POST", "/api/admin/shift-settings", data);
+    },
+    onSuccess: () => {
+      toast({ title: "Settings Saved", description: "Standard shift settings have been updated." });
+      queryClient.invalidateQueries({ queryKey: ["/api/shift-settings"] });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const resetHolidayForm = () => {
+    setHDate("");
+    setHName("");
+    setHRegion("");
+  };
+
+  const openEditHoliday = (h: PublicHoliday) => {
+    setEditingHoliday(h);
+    setHDate(h.date);
+    setHName(h.name);
+    setHRegion(h.region || "");
+    setHolidayDialogOpen(true);
+  };
+
+  const openNewHoliday = () => {
+    setEditingHoliday(null);
+    resetHolidayForm();
+    setHolidayDialogOpen(true);
+  };
+
+  const handleSaveHoliday = () => {
+    if (!hDate || !hName.trim()) return;
+    if (editingHoliday) {
+      updateHolidayMutation.mutate({ id: editingHoliday.id, date: hDate, name: hName.trim(), region: hRegion || undefined });
+    } else {
+      createHolidayMutation.mutate({ date: hDate, name: hName.trim(), region: hRegion || undefined });
+    }
+  };
+
+  const handleSaveShiftSettings = () => {
+    saveShiftSettingsMutation.mutate({
+      standard_shift_start: shiftStart,
+      standard_shift_end: shiftEnd,
+      default_break_minutes: breakMins,
+      leave_hours_mode: leaveMode,
+    });
+  };
+
+  const standardHours = (() => {
+    const [sh, sm] = shiftStart.split(':').map(Number);
+    const [eh, em] = shiftEnd.split(':').map(Number);
+    const diff = (eh * 60 + em) - (sh * 60 + sm);
+    return Math.max(0, (diff - parseInt(breakMins || '0')) / 60);
+  })();
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Clock className="w-5 h-5" />
+            Standard Shift Settings
+          </CardTitle>
+          <CardDescription>Default shift times applied when creating workday entries</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {settingsLoading ? (
+            <p className="text-center py-4 text-muted-foreground">Loading...</p>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div>
+                  <label className="text-sm font-medium">Shift Start</label>
+                  <Input
+                    type="time"
+                    value={shiftStart}
+                    onChange={(e) => setShiftStart(e.target.value)}
+                    data-testid="input-shift-start"
+                  />
+                </div>
+                <div>
+                  <label className="text-sm font-medium">Shift End</label>
+                  <Input
+                    type="time"
+                    value={shiftEnd}
+                    onChange={(e) => setShiftEnd(e.target.value)}
+                    data-testid="input-shift-end"
+                  />
+                </div>
+                <div>
+                  <label className="text-sm font-medium">Break (mins)</label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="120"
+                    step="5"
+                    value={breakMins}
+                    onChange={(e) => setBreakMins(e.target.value)}
+                    data-testid="input-default-break"
+                  />
+                </div>
+                <div>
+                  <label className="text-sm font-medium">Standard Hours</label>
+                  <Input value={`${standardHours}h`} readOnly className="bg-muted font-semibold" data-testid="text-standard-hours" />
+                </div>
+              </div>
+              <Separator />
+              <div>
+                <label className="text-sm font-medium">Leave Hours Mode</label>
+                <Select
+                  key={`leave-mode-${leaveMode}`}
+                  defaultValue={leaveMode}
+                  onValueChange={(val) => setLeaveMode(val)}
+                >
+                  <SelectTrigger data-testid="select-leave-mode" className="mt-1">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto_fill_standard_hours">Auto-fill standard hours (recommended)</SelectItem>
+                    <SelectItem value="leave_hours_manual">Manual entry</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground mt-1">
+                  {leaveMode === 'auto_fill_standard_hours'
+                    ? `Leave days will default to ${standardHours}h (standard shift hours).`
+                    : 'Users will manually enter leave hours.'}
+                </p>
+              </div>
+              <Button onClick={handleSaveShiftSettings} disabled={saveShiftSettingsMutation.isPending} data-testid="button-save-shift-settings">
+                {saveShiftSettingsMutation.isPending ? "Saving..." : "Save Shift Settings"}
+              </Button>
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <FileText className="w-5 h-5" />
+                Public Holidays
+              </CardTitle>
+              <CardDescription>Manage public holidays for automatic day classification</CardDescription>
+            </div>
+            <Button onClick={openNewHoliday} data-testid="button-add-holiday">
+              <Plus className="w-4 h-4 mr-1" /> Add Holiday
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {holidaysLoading ? (
+            <p className="text-center py-8 text-muted-foreground">Loading...</p>
+          ) : holidays.length === 0 ? (
+            <p className="text-center py-8 text-muted-foreground" data-testid="text-no-holidays">
+              No public holidays configured. Add holidays to auto-classify timesheet days.
+            </p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Date</TableHead>
+                  <TableHead>Name</TableHead>
+                  <TableHead>Region</TableHead>
+                  <TableHead>Enabled</TableHead>
+                  <TableHead>Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {holidays.map((h) => (
+                  <TableRow key={h.id} data-testid={`row-holiday-${h.id}`}>
+                    <TableCell className="font-medium">{h.date}</TableCell>
+                    <TableCell>{h.name}</TableCell>
+                    <TableCell>{h.region || "All"}</TableCell>
+                    <TableCell>
+                      <Switch
+                        checked={h.isEnabled}
+                        onCheckedChange={(checked) => updateHolidayMutation.mutate({ id: h.id, isEnabled: checked })}
+                        data-testid={`switch-holiday-${h.id}`}
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1">
+                        <Button variant="ghost" size="icon" onClick={() => openEditHoliday(h)} data-testid={`button-edit-holiday-${h.id}`}>
+                          <Edit className="w-4 h-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => {
+                            if (confirm(`Delete holiday "${h.name}"?`)) {
+                              deleteHolidayMutation.mutate(h.id);
+                            }
+                          }}
+                          data-testid={`button-delete-holiday-${h.id}`}
+                        >
+                          <XCircle className="w-4 h-4 text-destructive" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={holidayDialogOpen} onOpenChange={setHolidayDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{editingHoliday ? "Edit Public Holiday" : "Add Public Holiday"}</DialogTitle>
+            <DialogDescription>
+              {editingHoliday ? "Update the holiday details." : "Enter the date and name for the public holiday."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div>
+              <label className="text-sm font-medium">Date *</label>
+              <Input type="date" value={hDate} onChange={(e) => setHDate(e.target.value)} data-testid="input-holiday-date" />
+            </div>
+            <div>
+              <label className="text-sm font-medium">Name *</label>
+              <Input value={hName} onChange={(e) => setHName(e.target.value)} placeholder="e.g. Australia Day" data-testid="input-holiday-name" />
+            </div>
+            <div>
+              <label className="text-sm font-medium">Region (optional)</label>
+              <Input value={hRegion} onChange={(e) => setHRegion(e.target.value)} placeholder="e.g. NSW, ACT" data-testid="input-holiday-region" />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setHolidayDialogOpen(false)}>Cancel</Button>
+            <Button
+              onClick={handleSaveHoliday}
+              disabled={!hDate || !hName.trim() || createHolidayMutation.isPending || updateHolidayMutation.isPending}
+              data-testid="button-save-holiday"
+            >
+              {(createHolidayMutation.isPending || updateHolidayMutation.isPending) ? "Saving..." : editingHoliday ? "Update" : "Add Holiday"}
             </Button>
           </DialogFooter>
         </DialogContent>

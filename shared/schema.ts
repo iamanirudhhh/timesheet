@@ -404,12 +404,39 @@ export const jobEntrySchema = z.object({
 
 export type JobEntry = z.infer<typeof jobEntrySchema>;
 
-// Day type enum for weekend recognition
+// Day type enum - unified classification for each day (single source of truth)
 export const DAY_TYPE = {
+  WORKDAY: 'workday',
+  WEEKEND: 'weekend',
+  PUBLIC_HOLIDAY: 'public_holiday',
+  SICK_LEAVE: 'sick_leave',
+  ANNUAL_LEAVE: 'annual_leave',
+  RDO: 'rdo',
+  LWOP: 'lwop',
+} as const;
+
+export type DayType = typeof DAY_TYPE[keyof typeof DAY_TYPE];
+
+export const DAY_TYPE_VALUES = Object.values(DAY_TYPE) as [string, ...string[]];
+
+export const DAY_TYPE_LABELS: Record<string, string> = {
+  workday: 'Workday',
+  weekend: 'Weekend (Worked)',
+  public_holiday: 'Public Holiday (Worked)',
+  sick_leave: 'Sick Leave',
+  annual_leave: 'Annual Leave',
+  rdo: 'RDO',
+  lwop: 'Leave Without Pay',
+};
+
+export const LEAVE_DAY_TYPES = [DAY_TYPE.SICK_LEAVE, DAY_TYPE.ANNUAL_LEAVE, DAY_TYPE.RDO, DAY_TYPE.LWOP] as const;
+export const WORKED_DAY_TYPES = [DAY_TYPE.WORKDAY, DAY_TYPE.WEEKEND, DAY_TYPE.PUBLIC_HOLIDAY] as const;
+
+// Calendar day kind (physical day - not changeable by user)
+export const CALENDAR_DAY_KIND = {
   WEEKDAY: 'weekday',
   SATURDAY: 'saturday',
   SUNDAY: 'sunday',
-  PUBLIC_HOLIDAY: 'public_holiday',
 } as const;
 
 // Daily entry type (for JSON fields)
@@ -424,8 +451,17 @@ export const dailyEntrySchema = z.object({
   leaveType: z.enum(['none', 'sick', 'annual', 'personal', 'rdo', 'other']).optional(),
   headSupervisorUserId: z.string().optional(),
   headSupervisorName: z.string().optional(),
-  dayType: z.enum(['weekday', 'saturday', 'sunday', 'public_holiday']).optional(),
+  dayType: z.enum(['weekday', 'saturday', 'sunday', 'public_holiday', 'workday', 'weekend', 'sick_leave', 'annual_leave', 'rdo', 'lwop']).optional(),
   workedFlag: z.boolean().optional(),
+  calendarDayKind: z.enum(['weekday', 'saturday', 'sunday']).optional(),
+  supervisorName: z.string().optional(),
+  flags: z.array(z.object({
+    type: z.string(),
+    message: z.string(),
+    severity: z.enum(['info', 'warning', 'error']).optional(),
+  })).optional(),
+  isPublicHoliday: z.boolean().optional(),
+  publicHolidayName: z.string().optional(),
 });
 
 export type DailyEntry = z.infer<typeof dailyEntrySchema>;
@@ -769,6 +805,41 @@ export const insertEmployeePayProfileSchema = createInsertSchema(employeePayProf
   createdAt: true,
   updatedAt: true,
 });
+
+// Public Holidays table - for auto-classification of day types
+export const publicHolidays = pgTable("public_holidays", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  date: date("date").notNull(),
+  name: varchar("name").notNull(),
+  region: varchar("region"), // NSW, ACT, VIC, etc. (optional for future use)
+  isEnabled: boolean("is_enabled").default(true).notNull(),
+  createdBy: varchar("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export type PublicHoliday = typeof publicHolidays.$inferSelect;
+export type InsertPublicHoliday = typeof publicHolidays.$inferInsert;
+
+export const insertPublicHolidaySchema = createInsertSchema(publicHolidays).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+// Standard shift settings keys
+export const SHIFT_SETTINGS_KEYS = {
+  STANDARD_SHIFT_START: 'standard_shift_start',
+  STANDARD_SHIFT_END: 'standard_shift_end',
+  DEFAULT_BREAK_MINUTES: 'default_break_minutes',
+  WEEK_START_DAY: 'week_start_day',
+  LEAVE_HOURS_MODE: 'leave_hours_mode',
+} as const;
+
+export const LEAVE_HOURS_MODES = {
+  AUTO_FILL_STANDARD_HOURS: 'auto_fill_standard_hours',
+  LEAVE_HOURS_MANUAL: 'leave_hours_manual',
+} as const;
 
 // Overtime applies-by modes
 export const OVERTIME_APPLIES_BY = {

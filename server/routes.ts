@@ -14,6 +14,9 @@ import {
   TIMESHEET_STATUS,
   REMINDER_AUDIT_ACTIONS,
   ADMIN_FLAG_TYPES,
+  DAY_TYPE,
+  LEAVE_DAY_TYPES,
+  WORKED_DAY_TYPES,
 } from "@shared/schema";
 import { registerObjectStorageRoutes } from "./replit_integrations/object_storage";
 import { reminderScheduler } from "./reminderScheduler";
@@ -109,14 +112,15 @@ const normalizeDailyEntry = (entry: any, dayName?: string): any => {
   // Auto-set dayType if not provided
   let dayType = entry.dayType;
   if (!dayType && dayName) {
-    dayType = isWeekend ? dayName : 'weekday';
+    dayType = isWeekend ? DAY_TYPE.WEEKEND : DAY_TYPE.WORKDAY;
   }
   
   // Handle weekend workedFlag logic
-  const workedFlag = entry.workedFlag !== undefined ? entry.workedFlag : (isWeekend ? false : true);
+  const isWeekendType = dayType === DAY_TYPE.WEEKEND || isWeekend;
+  const workedFlag = entry.workedFlag !== undefined ? entry.workedFlag : (isWeekendType ? false : true);
   
   // If weekend and not worked, force hours to 0 and clear jobs
-  if (isWeekend && workedFlag === false) {
+  if (isWeekendType && workedFlag === false) {
     return {
       ...entry,
       dayType,
@@ -285,10 +289,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!entry) continue;
         
         const isWeekend = WEEKEND_DAYS.has(day);
+        const dayType = entry.dayType;
+        const isLeaveDayType = dayType && (LEAVE_DAY_TYPES as readonly string[]).includes(dayType);
+        const isWorkedDayType = dayType && (WORKED_DAY_TYPES as readonly string[]).includes(dayType);
         const wFlag = entry.workedFlag;
         
+        // Leave day types: hours allowed (for pay), but no jobs/location required
+        if (isLeaveDayType) {
+          continue;
+        }
+        
         // Weekend with workedFlag=false: skip location check, force 0 hours
-        if (isWeekend && wFlag === false) {
+        if ((isWeekend || dayType === DAY_TYPE.WEEKEND) && wFlag === false) {
           const attemptedHours = parseFloat(String(entry.hours || 0));
           if (attemptedHours > 0) {
             return res.status(400).json({ error: `${day}: Cannot have hours > 0 when "Worked this day?" is set to No. Either toggle it on or set hours to 0.` });
@@ -297,7 +309,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
         
         // Weekend with workedFlag=true: require hours > 0
-        if (isWeekend && wFlag === true) {
+        if ((isWeekend || dayType === DAY_TYPE.WEEKEND) && wFlag === true) {
           const wkHours = parseFloat(String(entry.hours || 0));
           if (wkHours <= 0) {
             return res.status(400).json({ error: `${day}: If you worked this weekend day, hours must be greater than 0. If you didn't work, switch "Worked this day?" to No.` });
@@ -323,6 +335,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Check if week has any non-standard leave days → require weekReason
       const hasNonStandardLeave = DAYS.some(day => {
         const entry = req.body[day];
+        const dt = entry?.dayType;
+        if (dt && (LEAVE_DAY_TYPES as readonly string[]).includes(dt)) return true;
         return entry?.leaveType && entry.leaveType !== 'none';
       });
 
@@ -2055,12 +2069,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
       const dayLabels = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
       
-      let csv = 'Day,Start,Finish,Hours,Jobs,Total KM,Leave Type,Comments\n';
+      let csv = 'Day,Day Type,Start,Finish,Hours,Jobs,Total KM,Leave Type,Comments\n';
       
       days.forEach((day, index) => {
         const entry = (timesheet as any)[day] || {};
         const jobs = entry.jobs?.map((j: any) => `${j.jobNo || ''} - ${j.location || ''}`).join('; ') || '';
-        csv += `${dayLabels[index]},${entry.start || ''},${entry.finish || ''},${entry.hours || 0},"${jobs}",${entry.totalKilometers || 0},${entry.leaveType || 'none'},"${entry.comments || ''}"\n`;
+        csv += `${dayLabels[index]},${entry.dayType || 'workday'},${entry.start || ''},${entry.finish || ''},${entry.hours || 0},"${jobs}",${entry.totalKilometers || 0},${entry.leaveType || 'none'},"${entry.comments || ''}"\n`;
       });
       
       csv += `\nSummary\n`;
@@ -2336,7 +2350,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "No timesheets selected for export" });
       }
       
-      let csv = 'Employee,Week Ending,Mon Hours,Tue Hours,Wed Hours,Thu Hours,Fri Hours,Sat Hours,Sun Hours,Total Hours,Ordinary Hours,OT Band1 Hours,OT Band2 Hours,Ordinary Pay,OT Band1 Pay,OT Band2 Pay,Total Pay,Overtime R1,Overtime R2,Sick Leave,Annual Leave,RDO,Total KM,Status,Policy Name,Approved At,Approved By\n';
+      let csv = 'Employee,Week Ending,Mon Hours,Mon DayType,Tue Hours,Tue DayType,Wed Hours,Wed DayType,Thu Hours,Thu DayType,Fri Hours,Fri DayType,Sat Hours,Sat DayType,Sun Hours,Sun DayType,Total Hours,Ordinary Hours,OT Band1 Hours,OT Band2 Hours,Ordinary Pay,OT Band1 Pay,OT Band2 Pay,Total Pay,Overtime R1,Overtime R2,Sick Leave,Annual Leave,RDO,Total KM,Status,Policy Name,Approved At,Approved By\n';
+      
+      const dayKeys = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
       
       for (const id of timesheetIds) {
         const ts = await storage.getTimesheetById(id);
@@ -2346,13 +2362,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const statusFilter = req.body.statusFilter !== undefined ? req.body.statusFilter : TIMESHEET_STATUS.APPROVED;
         if (statusFilter && ts.status !== statusFilter) continue;
         
-        const mon = (ts as any).monday?.hours || 0;
-        const tue = (ts as any).tuesday?.hours || 0;
-        const wed = (ts as any).wednesday?.hours || 0;
-        const thu = (ts as any).thursday?.hours || 0;
-        const fri = (ts as any).friday?.hours || 0;
-        const sat = (ts as any).saturday?.hours || 0;
-        const sun = (ts as any).sunday?.hours || 0;
+        const dayData = dayKeys.map(d => {
+          const e = (ts as any)[d] || {};
+          return { hours: e.hours || 0, dayType: e.dayType || 'workday' };
+        });
 
         const pb = (ts as any).payBreakdown || {};
         const policySnapshot = (ts as any).overtimePolicySnapshot;
@@ -2360,7 +2373,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const approvedAt = ts.approvedAt ? new Date(ts.approvedAt).toISOString() : '';
         const approvedBy = (ts as any).approvedBy || '';
         
-        csv += `"${ts.employeeName}",${ts.weekEnding},${mon},${tue},${wed},${thu},${fri},${sat},${sun},${ts.totalHours || 0},${pb.ordinaryHours || ''},${pb.otHoursBand1 || ''},${pb.otHoursBand2 || ''},${pb.ordinaryPay || ''},${pb.otPayBand1 || ''},${pb.otPayBand2 || ''},${pb.totalPay || ''},${ts.overtimeR1 || 0},${ts.overtimeR2 || 0},${ts.sickLeave || 0},${ts.annualLeave || 0},${ts.rdo || 0},${ts.totalKilometers || 0},${ts.status},"${policyName}",${approvedAt},"${approvedBy}"\n`;
+        const dayColumns = dayData.map(d => `${d.hours},${d.dayType}`).join(',');
+        csv += `"${ts.employeeName}",${ts.weekEnding},${dayColumns},${ts.totalHours || 0},${pb.ordinaryHours || ''},${pb.otHoursBand1 || ''},${pb.otHoursBand2 || ''},${pb.ordinaryPay || ''},${pb.otPayBand1 || ''},${pb.otPayBand2 || ''},${pb.totalPay || ''},${ts.overtimeR1 || 0},${ts.overtimeR2 || 0},${ts.sickLeave || 0},${ts.annualLeave || 0},${ts.rdo || 0},${ts.totalKilometers || 0},${ts.status},"${policyName}",${approvedAt},"${approvedBy}"\n`;
       }
       
       // Log export
@@ -4423,6 +4437,121 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error seeding test data:", error);
       res.status(500).json({ message: "Failed to seed test data" });
+    }
+  });
+
+  // ==========================================
+  // Public Holidays CRUD
+  // ==========================================
+  app.get('/api/public-holidays', isAuthenticated, async (req: any, res) => {
+    try {
+      const year = req.query.year ? parseInt(req.query.year) : undefined;
+      const enabledOnly = req.query.enabledOnly === 'true';
+      const holidays = await storage.getPublicHolidays({ enabledOnly, year });
+      res.json(holidays);
+    } catch (error) {
+      console.error("Error fetching public holidays:", error);
+      res.status(500).json({ message: "Failed to fetch public holidays" });
+    }
+  });
+
+  app.get('/api/public-holidays/for-week', isAuthenticated, async (req: any, res) => {
+    try {
+      const weekEnding = req.query.weekEnding as string;
+      if (!weekEnding) {
+        return res.status(400).json({ message: "weekEnding query parameter required" });
+      }
+      const endDate = new Date(weekEnding + 'T00:00:00');
+      const startDate = new Date(endDate);
+      startDate.setDate(startDate.getDate() - 6);
+      const startStr = startDate.toISOString().split('T')[0];
+      const endStr = endDate.toISOString().split('T')[0];
+      const holidays = await storage.getPublicHolidaysForDateRange(startStr, endStr);
+      res.json(holidays);
+    } catch (error) {
+      console.error("Error fetching public holidays for week:", error);
+      res.status(500).json({ message: "Failed to fetch public holidays" });
+    }
+  });
+
+  app.post('/api/admin/public-holidays', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const userId = req.user?.claims?.sub;
+      const { date, name, region, isEnabled } = req.body;
+      if (!date || !name) {
+        return res.status(400).json({ message: "Date and name are required" });
+      }
+      const holiday = await storage.createPublicHoliday({
+        date,
+        name,
+        region: region || null,
+        isEnabled: isEnabled !== false,
+        createdBy: userId,
+      });
+      res.json(holiday);
+    } catch (error) {
+      console.error("Error creating public holiday:", error);
+      res.status(500).json({ message: "Failed to create public holiday" });
+    }
+  });
+
+  app.patch('/api/admin/public-holidays/:id', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const { id } = req.params;
+      const existing = await storage.getPublicHolidayById(id);
+      if (!existing) {
+        return res.status(404).json({ message: "Public holiday not found" });
+      }
+      const holiday = await storage.updatePublicHoliday(id, req.body);
+      res.json(holiday);
+    } catch (error) {
+      console.error("Error updating public holiday:", error);
+      res.status(500).json({ message: "Failed to update public holiday" });
+    }
+  });
+
+  app.delete('/api/admin/public-holidays/:id', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const { id } = req.params;
+      await storage.deletePublicHoliday(id);
+      res.json({ message: "Public holiday deleted" });
+    } catch (error) {
+      console.error("Error deleting public holiday:", error);
+      res.status(500).json({ message: "Failed to delete public holiday" });
+    }
+  });
+
+  // ==========================================
+  // Standard Shift Settings
+  // ==========================================
+  app.get('/api/shift-settings', isAuthenticated, async (req: any, res) => {
+    try {
+      const shiftSettings = await storage.getShiftSettings();
+      res.json(shiftSettings);
+    } catch (error) {
+      console.error("Error fetching shift settings:", error);
+      res.status(500).json({ message: "Failed to fetch shift settings" });
+    }
+  });
+
+  app.post('/api/admin/shift-settings', isAuthenticated, isAdminOrPrincipal, async (req: any, res) => {
+    try {
+      const allowedKeys = ['standard_shift_start', 'standard_shift_end', 'default_break_minutes', 'week_start_day', 'leave_hours_mode'];
+      const updates: Record<string, string> = {};
+      for (const [key, value] of Object.entries(req.body)) {
+        if (allowedKeys.includes(key) && typeof value === 'string') {
+          updates[key] = value;
+        }
+      }
+      if (Object.keys(updates).length === 0) {
+        return res.status(400).json({ message: "No valid settings provided" });
+      }
+      await storage.updateShiftSettings(updates);
+      const updated = await storage.getShiftSettings();
+      res.json(updated);
+    } catch (error) {
+      console.error("Error updating shift settings:", error);
+      res.status(500).json({ message: "Failed to update shift settings" });
     }
   });
 
