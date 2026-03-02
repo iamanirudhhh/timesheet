@@ -28,10 +28,10 @@ app.use(helmet({
   crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
 }));
 
-// Global rate limiter - 100 requests per minute per IP
+// Global rate limiter - generous in dev, stricter in production
 const globalLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
-  max: 100,
+  max: isDevelopment ? 500 : 100,
   message: { message: "Too many requests, please try again later." },
   standardHeaders: true,
   legacyHeaders: false,
