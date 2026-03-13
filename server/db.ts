@@ -5,11 +5,23 @@ import * as schema from "@shared/schema";
 
 neonConfig.webSocketConstructor = ws;
 
-if (!process.env.DATABASE_URL) {
-  throw new Error(
-    "DATABASE_URL must be set. Did you forget to provision a database?",
-  );
-}
+const hasDatabaseUrl = !!process.env.DATABASE_URL;
 
-export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-export const db = drizzle({ client: pool, schema });
+export const pool = hasDatabaseUrl
+  ? new Pool({ connectionString: process.env.DATABASE_URL })
+  : null;
+
+// When DATABASE_URL is not set, export a proxy that clearly fails on use
+// so the server can start, but any DB-backed route will respond with an error.
+export const db = hasDatabaseUrl
+  ? drizzle({ client: pool as Pool, schema })
+  : new Proxy(
+      {},
+      {
+        get() {
+          throw new Error(
+            "Database is not configured (missing DATABASE_URL). This instance is running without a database.",
+          );
+        },
+      },
+    ) as any;

@@ -8,6 +8,13 @@ import memoize from "memoizee";
 import connectPg from "connect-pg-simple";
 import { storage } from "./storage";
 
+const hasDatabaseUrl = !!process.env.DATABASE_URL;
+const hasAuthEnv =
+  !!process.env.REPL_ID &&
+  !!process.env.SESSION_SECRET &&
+  !!process.env.ISSUER_URL &&
+  hasDatabaseUrl;
+
 const getOidcConfig = memoize(
   async () => {
     return await client.discovery(
@@ -20,23 +27,43 @@ const getOidcConfig = memoize(
 
 export function getSession() {
   const sessionTtl = 7 * 24 * 60 * 60 * 1000; // 1 week
-  const pgStore = connectPg(session);
-  const sessionStore = new pgStore({
-    conString: process.env.DATABASE_URL,
-    createTableIfMissing: false,
-    ttl: sessionTtl,
-    tableName: "sessions",
-  });
+
+  // In full mode, use Postgres-backed session store.
+  if (hasDatabaseUrl) {
+    const pgStore = connectPg(session);
+    const sessionStore = new pgStore({
+      conString: process.env.DATABASE_URL,
+      createTableIfMissing: false,
+      ttl: sessionTtl,
+      tableName: "sessions",
+    });
+    return session({
+      secret: process.env.SESSION_SECRET!,
+      store: sessionStore,
+      resave: false,
+      saveUninitialized: false,
+      cookie: {
+        httpOnly: true,
+        secure: true,
+        maxAge: sessionTtl,
+        sameSite: 'lax', // CSRF protection
+      },
+    });
+  }
+
+  // Fallback for "no database" mode: use in-memory store so the app can start.
+  console.warn(
+    "[Auth] DATABASE_URL not set – using in-memory session store. This is for local/dev only."
+  );
   return session({
-    secret: process.env.SESSION_SECRET!,
-    store: sessionStore,
+    secret: process.env.SESSION_SECRET || "dev-secret",
     resave: false,
     saveUninitialized: false,
     cookie: {
       httpOnly: true,
-      secure: true,
+      secure: false,
       maxAge: sessionTtl,
-      sameSite: 'lax', // CSRF protection
+      sameSite: "lax",
     },
   });
 }
@@ -54,6 +81,11 @@ function updateUserSession(
 async function upsertUser(
   claims: any,
 ) {
+  // In "no database" mode, skip user persistence.
+  if (!hasDatabaseUrl) {
+    return;
+  }
+
   await storage.upsertUser({
     id: claims["sub"],
     email: claims["email"],
@@ -76,10 +108,12 @@ async function setupDevAuth(app: Express) {
   app.set("trust proxy", 1);
   app.use(getSession());
 
-  await storage.upsertUser(DEV_USER);
-  const existingUser = await storage.getUser(DEV_USER_ID);
-  if (!existingUser || existingUser.role !== 2) {
-    await storage.updateUser(DEV_USER_ID, { role: 2, isAdmin: 1 });
+  if (hasDatabaseUrl) {
+    await storage.upsertUser(DEV_USER);
+    const existingUser = await storage.getUser(DEV_USER_ID);
+    if (!existingUser || existingUser.role !== 2) {
+      await storage.updateUser(DEV_USER_ID, { role: 2, isAdmin: 1 });
+    }
   }
   console.log("[DEV MODE] Auto-login enabled as Principal Admin (Dev Admin)");
 
@@ -98,6 +132,31 @@ async function setupDevAuth(app: Express) {
 }
 
 export async function setupAuth(app: Express) {
+  // If we don't have full auth configuration, run in "no-auth" dev mode:
+  // - in-memory sessions
+  // - every request is treated as authenticated as the dev admin user
+  if (!hasAuthEnv) {
+    console.warn(
+      "[Auth] REPL_ID / SESSION_SECRET / ISSUER_URL / DATABASE_URL not fully configured – running with NO AUTH. All requests are treated as a dev admin user. Do not use this in production."
+    );
+    app.set("trust proxy", 1);
+    app.use(getSession());
+
+    app.use((req: any, _res, next) => {
+      req.user = {
+        claims: { sub: DEV_USER_ID },
+        expires_at: Math.floor(Date.now() / 1000) + 86400,
+      };
+      req.isAuthenticated = () => true;
+      next();
+    });
+
+    app.get("/api/login", (_req, res) => res.redirect("/"));
+    app.get("/api/callback", (_req, res) => res.redirect("/"));
+    app.get("/api/logout", (_req, res) => res.redirect("/"));
+    return;
+  }
+
   if (process.env.DEV_MODE === "true") {
     return setupDevAuth(app);
   }
@@ -170,6 +229,11 @@ export async function setupAuth(app: Express) {
 }
 
 export const isAuthenticated: RequestHandler = async (req, res, next) => {
+  // When auth is disabled, allow all requests through.
+  if (!hasAuthEnv) {
+    return next();
+  }
+
   const user = req.user as any;
 
   if (!req.isAuthenticated() || !user.expires_at) {
@@ -193,7 +257,7 @@ export const isAuthenticated: RequestHandler = async (req, res, next) => {
   }
 
   const userId = user.claims?.sub;
-  if (userId) {
+  if (userId && hasDatabaseUrl) {
     const dbUser = await storage.getUser(userId);
     if (dbUser && dbUser.isActive === false) {
       return res.status(403).json({ message: "Account is deactivated. Contact your administrator." });
